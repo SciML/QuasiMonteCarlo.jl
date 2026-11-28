@@ -107,17 +107,20 @@ function DigitalNetSample(file::Union{AbstractString, IO}; R::RandomizationMetho
     end
     s, k, r = parse.(Int, values[(header - 2):header])
     rows = values[(header + 1):end]
-    if r > 64
-        throw(ArgumentError("columns with $r binary digits do not fit in 64 bits"))
+    if !(1 <= r <= 64)
+        throw(ArgumentError("columns with $r binary digits do not fit in 1 to 64 bits"))
     end
     if length(rows) != s
         throw(ArgumentError("the header gives $s dimensions, but the file has $(length(rows)) generating matrices"))
     end
-    generating_matrices = stack(row -> parse.(UInt64, split(row)) .<< (64 - r), rows; dims = 1)
-    if size(generating_matrices, 2) != k
-        throw(ArgumentError("the header gives $k columns, but the generating matrices have $(size(generating_matrices, 2))"))
+    columns = stack(row -> parse.(UInt64, split(row)), rows; dims = 1)
+    if size(columns, 2) != k
+        throw(ArgumentError("the header gives $k columns, but the generating matrices have $(size(columns, 2))"))
     end
-    return DigitalNetSample(generating_matrices, R, nothing, nothing)
+    if any(column -> column >> r != 0, columns)
+        throw(ArgumentError("a column of the generating matrices has more than r = $r binary digits"))
+    end
+    return DigitalNetSample(columns .<< (64 - r), R, nothing, nothing)
 end
 
 function sample(n::Integer, d::Integer, S::DigitalNetSample, T::Type = Float64)

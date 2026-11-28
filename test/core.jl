@@ -312,6 +312,12 @@ end
     dnet = "# dnet\n2    # base b = 2\n" * latnet
     @test QuasiMonteCarlo.sample(32, 3, DigitalNetSample(IOBuffer(dnet))) == net[1:3, 1:32]
     @test_throws ArgumentError DigitalNetSample(IOBuffer(replace(dnet, "\n2 " => "\n3 ")))
+    # A column holds at most r binary digits, and r is 1 to 64.
+    @test DigitalNetSample(IOBuffer("1\n1\n2\n3\n")).generating_matrices == fill(0xc000000000000000, 1, 1)
+    @test_throws ArgumentError("a column of the generating matrices has more than r = 2 binary digits") DigitalNetSample(IOBuffer("1\n1\n2\n4\n"))
+    @test DigitalNetSample(IOBuffer("1\n1\n64\n$(typemax(UInt64))\n")).generating_matrices == fill(typemax(UInt64), 1, 1)
+    @test_throws ArgumentError DigitalNetSample(IOBuffer("1\n1\n0\n0\n"))
+    @test_throws ArgumentError DigitalNetSample(IOBuffer("1\n1\n65\n1\n"))
 
     @test QuasiMonteCarlo.sample(64, 2, DigitalNetSample(sobol[:, 1:6])) == net[1:2, 1:64]
     @test_throws ArgumentError QuasiMonteCarlo.sample(65, 2, DigitalNetSample(sobol[:, 1:6]))
