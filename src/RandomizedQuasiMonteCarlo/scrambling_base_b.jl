@@ -235,50 +235,12 @@ function randomize_bits!(
     for s in 1:d
         # A pad × pad matrix and shift per dimension, drawn in dimension order.
         matousek_M, matousek_C = getmatousek(R.rng, pad, R.base)
-        @views affine_digits!(random_bits[:, :, s], origin_bits[:, :, s], matousek_M, matousek_C, R.base)
+
+        # xₖ = (∑ₗ Mₖₗ aₗ + Cₖ) mod b where xₖ is the k element in base b
+        # matousek_M (pad×pad) * origin_bits (pad×n) .+ matousek_C (pad×1)
+        @views random_bits[:, :, s] .= (matousek_M * origin_bits[:, :, s] .+ matousek_C) .% R.base
     end
     return random_bits
-end
-
-"""
-    affine_digits!(random_digits, digits, M, c, base)
-
-Set each column of `random_digits` to `(M a + c) mod base`, for the matching column `a` of
-`digits`. In base 2 with at most 128 digits, the columns are packed into words
-(`packed_affine_digits!`); other inputs use the modular matrix product.
-"""
-function affine_digits!(
-        random_digits::AbstractMatrix{<:Integer}, digits::AbstractMatrix{<:Integer},
-        M::AbstractMatrix{<:Integer}, c::AbstractVector{<:Integer}, base::Integer
-    )
-    pad = size(digits, 1)
-    if base == 2 && pad <= 128
-        return packed_affine_digits!(random_digits, digits, digit_words(pad <= 64 ? UInt64 : UInt128, M, c)...)
-    end
-    # xₖ = (∑ₗ Mₖₗ aₗ + cₖ) mod b, for M (pad × pad) times digits (pad × n) plus c (pad × 1).
-    random_digits .= (M * digits .+ c) .% base
-    return random_digits
-end
-
-"""
-    packed_affine_digits!(random_digits, digits, masks::AbstractVector{U}, shift::U)
-
-`affine_digits!` in base 2 on left-aligned words of type `U`: each column of `digits` is
-packed into a word, multiplied by the matrix whose rows are `masks` (`multiply_digits`),
-XORed with `shift` and unpacked into `random_digits`.
-"""
-function packed_affine_digits!(
-        random_digits::AbstractMatrix{<:Integer}, digits::AbstractMatrix{<:Integer},
-        masks::AbstractVector{U}, shift::U
-    ) where {U <: Unsigned}
-    width = 8 * sizeof(U)
-    for (random_column, column) in zip(eachcol(random_digits), eachcol(digits))
-        word = multiply_digits(masks, digits_to_word(U, column)) ⊻ shift
-        for k in eachindex(random_column)
-            random_column[k] = (word >> (width - k)) & one(U)
-        end
-    end
-    return random_digits
 end
 
 """
@@ -406,12 +368,9 @@ lower-triangular matrix, as bit masks over the digits (row `k` is a mask whose p
 a word gives digit `k` of the product), and the shift.
 """
 function draw_digit_words(rng::AbstractRNG, R::MatousekScramble, ::Type{U}) where {U <: Unsigned}
-    return digit_words(U, getmatousek(rng, Int(R.pad), R.base)...)
-end
-
-"""The rows of the base-2 `matrix` as left-aligned bit masks of type `U`, and `shift` as a word."""
-function digit_words(::Type{U}, matrix::AbstractMatrix{<:Integer}, shift::AbstractVector{<:Integer}) where {U <: Unsigned}
-    return [digits_to_word(U, row) for row in eachrow(matrix)], digits_to_word(U, shift)
+    matrix, shift = getmatousek(rng, Int(R.pad), R.base)
+    masks = [digits_to_word(U, row) for row in eachrow(matrix)]
+    return masks, digits_to_word(U, shift)
 end
 
 function draw_digit_words(rng::AbstractRNG, R::DigitalShift, ::Type{U}) where {U <: Unsigned}
