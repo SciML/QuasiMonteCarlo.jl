@@ -524,6 +524,21 @@ end
     end
 end
 
+@testset "bits2unif keeps every digit cell that the float type can hold" begin
+    # All 2048 cells of an 11-digit binary grid hold a Float16 value in (0, 1).
+    grid = reshape(Float16.(0:2047) ./ Float16(2048), 1, :)
+    for scramble in (DigitalShift, MatousekScramble, OwenScramble)
+        output = randomize(grid, scramble(base = 2, pad = 11, rng = MersenneTwister(197)))
+        @test output isa Matrix{Float16} && all(0 .< output .< 1)
+        @test sort(floor.(Int, 2048 .* Float64.(vec(output)))) == 0:2047
+    end
+    # One base-1031 digit is more than Float16 holds exactly, and each cell still holds a value.
+    decoded = [QuasiMonteCarlo.bits2unif(Float16, [digit], 1031) for digit in 0:1030]
+    @test all(0 .< decoded .< 1)
+    @test floor.(Int, 1031 .* Float64.(decoded)) == 0:1030
+    @test [QuasiMonteCarlo.round_into_cell(Float16, 1 - 2.0^-11, 2.0^-11), QuasiMonteCarlo.round_into_cell(Float16, 0.0, 2.0^-11)] == Float16[1 - 2.0^-11, 2.0^-12]
+end
+
 @testset "Scrambled points stay strictly inside (0, 1)" begin
     # with pad = m, each coordinate has one point in every cell of width b^-m, including
     # [0, b^-m[ and [1 - b^-m, 1[

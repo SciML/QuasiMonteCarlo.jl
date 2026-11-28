@@ -47,9 +47,18 @@ end
 
 Convert a vector of pad "bits" in base b into a number y∈[0,1[.
 
-For `T <: Rational` this is the exact value ∑ₖ bitsₖ/bᵏ. For `T <: AbstractFloat` it is
-the midpoint of the cell of width b⁻ᵐ given by the leading `m` bits, where `m` is the
-largest number of bits that `T` can hold exactly, so the result lies strictly in ]0,1[.
+For `T <: Rational` this is the exact value ∑ₖ bitsₖ/bᵏ.
+For `T <: AbstractFloat` it is the midpoint of the cell of width `b^-pad` that all the bits give.
+`round_into_cell` rounds it to `T`, so it stays in its cell and lies strictly in ]0,1[.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.bits2unif(Float16, fill(1, 11), 2) # top cell [1 - 2^-11, 1)
+Float16(0.9995)
+```
 """
 function bits2unif(
         ::Type{T}, bits::AbstractVector{<:Integer},
@@ -68,20 +77,48 @@ function bits2unif(
         ::Type{T}, bits::AbstractVector{<:Integer},
         b::Integer
     ) where {T <: AbstractFloat}
-    # First bits are highest order. They give the index `k` of a cell of width 1/scale,
-    # with scale = bᵐ ≤ 2^(p - 1) for p = precision(T), so `2k + 1` and `2scale` are exact
-    # in `T` and the rounded midpoint lies in [2^-p, 1 - 2^-p].
-    max_scale = exp2(T(precision(T) - 1))
-    k = zero(T)
-    scale = one(T)
-    for bit in bits
-        if scale * b > max_scale
-            break
-        end
-        k = k * b + bit
-        scale *= b
+    W = promote_type(T, Float64)
+    # First bits are highest order; Horner's rule gives the lower edge of the cell.
+    lower = zero(W)
+    for j in lastindex(bits):-1:firstindex(bits)
+        lower = (lower + bits[j]) / b
     end
-    return (2k + 1) / (2scale)
+    return round_into_cell(T, lower, inv(W(b)^length(bits)))
+end
+
+"""
+    round_into_cell(::Type{T}, lower::W, width::W) where {T <: AbstractFloat, W <: AbstractFloat} -> T
+
+Round the midpoint of the cell `[lower, lower + width)` to `T`, and keep it in the cell where `T` has a value there.
+Clamp the result to `[nextfloat(0), prevfloat(1)]`, so it lies strictly inside the unit interval.
+
+A `T` narrower than `W` can round the midpoint out of its cell, for example the top Float16 cell `[1 - 2^-11, 1)` to 1.
+The result then moves one step back toward the cell.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.round_into_cell(Float16, 1 - 2.0^-11, 2.0^-11)
+Float16(0.9995)
+
+julia> QuasiMonteCarlo.round_into_cell(Float32, 0.0, 2.0^-200) == nextfloat(0.0f0)
+true
+```
+"""
+function round_into_cell(::Type{T}, lower::W, width::W) where {T <: AbstractFloat, W <: AbstractFloat}
+    middle = lower + width / 2
+    rounded = T(middle)
+    if precision(T) < precision(W)
+        upper = lower + width
+        if rounded >= upper
+            rounded = prevfloat(rounded)
+        elseif rounded < lower
+            rounded = nextfloat(rounded)
+        end
+    end
+    return clamp(rounded, nextfloat(zero(T)), prevfloat(one(T)))
 end
 
 function bits2unif(bits::AbstractVector{<:Integer}, b::Integer)
