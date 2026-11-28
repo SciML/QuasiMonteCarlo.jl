@@ -64,6 +64,12 @@ end
     @test_throws DomainError(UInt64(5), "a base-5 digit must lie in 0:4") QuasiMonteCarlo.permute_digit(UInt64(1), UInt64(5), QuasiMonteCarlo.DigitBase(5))
 end
 
+@testset "OwenScramble: the multiplier draw inlines into each digit permutation" begin
+    # A call per digit made base-2 `randomize` about 9% slower.
+    typed = string(only(code_typed(QuasiMonteCarlo.permute_digit, (UInt64, UInt64, QuasiMonteCarlo.DigitBase))))
+    @test !occursin(r"invoke.*node_multiplier", typed)
+end
+
 @testset "OwenScramble: constructors keep the requested integer type" begin
     for scramble in (OwenScramble{Int32}(2, 32, Xoshiro(1)), OwenScramble{Int32}(base = 2, pad = 32, rng = Xoshiro(1)))
         inferred = OwenScramble(base = Int32(2), pad = Int32(32), rng = Xoshiro(1))

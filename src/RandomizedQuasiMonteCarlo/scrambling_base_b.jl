@@ -231,7 +231,7 @@ julia> all(isodd(QuasiMonteCarlo.node_multiplier(UInt64(node), QuasiMonteCarlo.D
 true
 ```
 """
-function node_multiplier(node::UInt64, base::DigitBase)
+@inline function node_multiplier(node::UInt64, base::DigitBase)
     base.radix == 2 && return one(UInt64)
     while true
         node = splitmix64(node)
