@@ -244,6 +244,16 @@ cell_indices(points::AbstractVector{<:Real}, n::Integer) = [floor(Int, n * Ratio
     @test all(sort(cell_indices(points, n)) == 0:(n - 1) for points in first_coordinates)
 end
 
+"""Scramble that implements only the public `randomize` method."""
+struct ReversingScramble <: QuasiMonteCarlo.ScrambleMethod end
+QuasiMonteCarlo.randomize(points, ::ReversingScramble) = reverse(points; dims = 2)
+
+@testset "A custom ScrambleMethod with only `randomize` samples in its requested type" begin
+    plain = QuasiMonteCarlo.sample(8, 2, SobolSample(), Float32)
+    points = QuasiMonteCarlo.sample(8, 2, SobolSample(R = ReversingScramble()), Float32)
+    @test points isa Matrix{Float32} && points == reverse(plain; dims = 2)
+end
+
 @testset "SobolSample" begin
     lb = [0.0, 0.0, 0.0]
     ub = [1.0, 1.0, 1.0]
