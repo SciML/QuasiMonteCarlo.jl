@@ -50,6 +50,8 @@ Convert a vector of pad "bits" in base b into a number y∈[0,1[.
 For `T <: Rational` this is the exact value ∑ₖ bitsₖ/bᵏ.
 For `T <: AbstractFloat` it is the midpoint of the cell of width `b^-pad` that all the bits give.
 `round_into_cell` rounds it to `T`, so it stays in its cell and lies strictly in ]0,1[.
+Horner's rule in `promote_type(T, Float64)` has a relative error near `pad` steps of that type.
+A cell only a few such steps wide, as for `b^pad` near `2^53` with `Float64`, can thus round into a neighbor.
 
 # Examples
 
