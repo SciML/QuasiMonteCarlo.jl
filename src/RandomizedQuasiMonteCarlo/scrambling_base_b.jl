@@ -238,6 +238,7 @@ function node_multiplier(node::UInt64, base::DigitBase)
         multiplier = node_shift(node, base.radix - 1) + 1
         (base.prime || isone(gcd(multiplier, base.radix))) && return multiplier
     end
+    return
 end
 
 """
