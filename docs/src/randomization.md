@@ -81,7 +81,7 @@ DigitalShift
 MatousekScramble
 ```
 
-  - `OwenScramble` a.k.a. Nested Uniform Scramble is the most understood theoretically. It hashes its permutations, so it scrambles any number of points, and extending a sample keeps the points already drawn.
+  - `OwenScramble` a.k.a. Nested Uniform Scramble is the most understood theoretically. It hashes its permutations, so it scrambles any number of points. With the same seed, a longer input matrix keeps the scrambled points of its first columns.
 
 ```@docs
 OwenScramble

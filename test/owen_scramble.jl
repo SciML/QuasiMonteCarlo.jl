@@ -32,7 +32,7 @@ end
 
 @testset "OwenScramble: nested bijection of each digit grid" begin
     # Checked on digits, as `unif2bits` does not round-trip every base-3 fraction.
-    for (base, pad) in ((2, 10), (3, 6), (5, 4))
+    for (base, pad) in ((2, 10), (3, 6), (5, 4), (4, 4), (6, 3), (10, 2))
         grid = stack(reverse(digits(k; base, pad)) for k in 0:(base^pad - 1)) # sorted columns
         scrambled = scramble_digits(grid, base, 3)
         @test sortslices(scrambled, dims = 2) == grid
@@ -54,19 +54,35 @@ end
     huge_base = prevprime(typemax(UInt64))
     root = QuasiMonteCarlo.root_node(rand(Xoshiro(1), UInt64), 1)
     root_shift = QuasiMonteCarlo.node_shift(root, huge_base)
-    inverse = invmod(big(QuasiMonteCarlo.node_multiplier(root, huge_base)), huge_base)
+    inverse = invmod(big(QuasiMonteCarlo.node_multiplier(root, QuasiMonteCarlo.DigitBase(huge_base))), huge_base)
     straddle = [UInt64(mod(big(scaled) * inverse, huge_base)) for scaled in (huge_base - root_shift - 1, huge_base - root_shift)]
     @test root_shift >= 2
     @test scramble_digits(permutedims(straddle), huge_base, 1) == [huge_base - 1 0]
     @test QuasiMonteCarlo.add_mod(huge_base - 1, huge_base - 1, huge_base) == huge_base - 2
     @test QuasiMonteCarlo.add_mod(UInt8(3), UInt8(4), UInt8(5)) == 2
     @test QuasiMonteCarlo.add_mod(UInt8(1), UInt8(2), UInt8(5)) == 3
-    @test_throws DomainError(UInt64(5), "a base-5 digit must lie in 0:4") QuasiMonteCarlo.permute_digit(UInt64(1), UInt64(5), UInt64(5))
+    @test_throws DomainError(UInt64(5), "a base-5 digit must lie in 0:4") QuasiMonteCarlo.permute_digit(UInt64(1), UInt64(5), QuasiMonteCarlo.DigitBase(5))
+end
+
+@testset "OwenScramble: constructors keep the requested integer type" begin
+    inferred = OwenScramble(base = Int32(2), pad = Int32(32), rng = Xoshiro(1))
+    for scramble in (OwenScramble{Int32}(2, 32, Xoshiro(1)), OwenScramble{Int32}(base = 2, pad = 32, rng = Xoshiro(1)))
+        @test scramble isa OwenScramble{Int32} && scramble.base === Int32(2) && scramble.pad === Int32(32)
+        @test randomize([0.1 0.6; 0.3 0.8], scramble) == randomize([0.1 0.6; 0.3 0.8], inferred)
+    end
+    @test OwenScramble(base = Int16(2), pad = Int32(8)) isa OwenScramble{Int32}
+    @test_throws ArgumentError("OwenScramble needs a base of at least 2, got 1") OwenScramble(base = 1)
+    @test_throws ArgumentError OwenScramble{Int32}(base = 0)
+end
+
+@testset "OwenScramble: a composite base scrambles each quarter to one quarter" begin
+    quarters = randomize(reshape([0.0, 0.25, 0.5, 0.75], 1, :), OwenScramble(base = 4, pad = 3, rng = Xoshiro(1)))
+    @test sort(vec(floor.(Int, 4 .* quarters))) == 0:3
+    grid = reshape((0:63) ./ 64, 1, :)
+    @test sort(vec(floor.(Int, 64 .* randomize(grid, OwenScramble(base = 4, pad = 3, rng = Xoshiro(2)))))) == 0:63
 end
 
 @testset "OwenScramble: node permutations are affine with a uniform multiplier" begin
-    @test_throws ArgumentError OwenScramble(base = 4)
-    @test_throws ArgumentError OwenScramble(base = 1)
     seeds = 1:6000
     # Base 3 has 3! = 3 · 2 affine maps, so the root permutation must take all six values equally often.
     permutations = [vec(scramble_digits([0 1 2], 3, seed)) for seed in seeds]
@@ -75,6 +91,13 @@ end
     # Base 5: the gap between the images of digits 0 and 1 is the multiplier, uniform on 1:4.
     gaps = [mod(-(scramble_digits([0 1], 5, seed)...), 5) for seed in seeds]
     @test all(abs(count(==(gap), gaps) / length(seeds) - 1 / 4) < 4 * sqrt(3 / 16 / length(seeds)) for gap in 1:4)
+    # A composite base draws its multiplier only from the units: 1 and 3 for base 4, four of nine for base 10.
+    for (base, units) in ((4, 1:2:3), (10, (1, 3, 7, 9)))
+        gaps = [mod(-(scramble_digits([0 1], base, seed)...), base) for seed in seeds]
+        share = 1 / length(units)
+        @test Set(gaps) == Set(units)
+        @test all(abs(count(==(gap), gaps) / length(seeds) - share) < 4 * sqrt(share * (1 - share) / length(seeds)) for gap in units)
+    end
 end
 
 @testset "OwenScramble: sibling nodes draw independent permutations" begin

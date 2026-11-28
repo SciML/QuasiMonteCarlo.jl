@@ -67,7 +67,7 @@ Nested Uniform Scramble, also known as Owen's scramble.
 
 # Fields
 
-- `base::Integer`: Prime base of the digital net being scrambled.
+- `base::Integer`: Base of the digits being scrambled, at least 2.
 - `pad::Integer = 32`: Number of base-`base` digits scrambled in each coordinate.
 - `rng::AbstractRNG = Random.TaskLocalRNG()`: Random-number generator from which each
   `randomize` call draws one 64-bit seed.
@@ -79,12 +79,15 @@ The scramble of a point thus depends only on the point and the seed:
 
   - `randomize` accepts any number of points.
   - The first `n` points of a scrambled sequence are the scrambled first `n` points.
-    Extending a sample keeps the points already drawn.
+    With the same seed, a longer input matrix keeps the scrambled points of its first columns.
+    A sampler can choose a different start for each sample size, so two `sample` calls can differ.
 
-Each node permutation is a random affine map `a ↦ h·a + g mod base`, with `h` uniform on `1:(base - 1)` and `g` uniform on `0:(base - 1)`.
+Each node permutation is a random affine map `a ↦ h·a + g mod base`, with `g` uniform on `0:(base - 1)`.
+The multiplier `h` is uniform on the numbers in `1:(base - 1)` that share no factor with `base`, so the map is a bijection.
 For `base` 2 or 3, this is a uniform random permutation.
-For larger bases, each pair of distinct digits maps to a uniform pair of distinct digits, as under a uniform permutation.
+For a larger prime `base`, each pair of distinct digits maps to a uniform pair of distinct digits, as under a uniform permutation.
 Two scrambled points thus have the same joint law as under Owen's scramble, so estimates have the same variance.
+A composite `base` keeps the nested bijection, but this pair law does not hold.
 These laws treat the node hashes as independent uniform draws.
 One 64-bit seed selects the scramble, so at most `2^64` scrambles occur, as for any 64-bit random generator.
 The cost is `O(pad)` hashes per coordinate.
@@ -103,17 +106,24 @@ julia> first_three = randomize(points[:, 1:3], OwenScramble(base = 2, rng = Xosh
 
 julia> randomize(points, OwenScramble(base = 2, rng = Xoshiro(1)))[:, 1:3] == first_three
 true
+
+julia> OwenScramble{Int32}(base = 4, pad = 8).pad isa Int32
+true
 ```
 """
 Base.@kwdef struct OwenScramble{I <: Integer} <: ScrambleMethod
     base::I
     pad::I = 32
     rng::AbstractRNG = Random.TaskLocalRNG()
-    function OwenScramble(base::I, pad::I, rng::AbstractRNG) where {I <: Integer}
-        # A multiplier `h` that shares a factor with `base` would merge digits.
-        isprime(base) || throw(ArgumentError("OwenScramble needs a prime base, got $base"))
-        return new{I}(base, pad, rng)
+    function OwenScramble{I}(base::Integer, pad::Integer, rng::AbstractRNG) where {I <: Integer}
+        scramble = new{I}(base, pad, rng)
+        scramble.base >= 2 || throw(ArgumentError("OwenScramble needs a base of at least 2, got $base"))
+        return scramble
     end
+end
+
+function OwenScramble(base::Integer, pad::Integer, rng::AbstractRNG)
+    return OwenScramble{promote_type(typeof(base), typeof(pad))}(base, pad, rng)
 end
 
 """Odd 64-bit constant `2^64 / φ` that SplitMix64 adds to its state."""
@@ -182,19 +192,52 @@ julia> QuasiMonteCarlo.node_shift(typemax(UInt64), 3)
 node_shift(node::UInt64, base::Integer) = (widemul(node, UInt64(base)) >> 64) % UInt64
 
 """
-    node_multiplier(node::UInt64, base::Integer) -> UInt64
+    DigitBase(base::Integer)
 
-Return the multiplier in `1:(base - 1)` that `node` applies to its digit, from one more hash of `node`.
-Base 2 has only the multiplier 1 and skips the hash.
+Base of a digit scramble, with its primality computed once for all digits.
+A prime base makes every multiplier in `1:(base - 1)` a bijection, so `node_multiplier` needs no factor check.
 
 # Examples
 
 ```jldoctest
-julia> QuasiMonteCarlo.node_multiplier(UInt64(12345), 2)
-0x0000000000000001
+julia> (QuasiMonteCarlo.DigitBase(5).prime, QuasiMonteCarlo.DigitBase(4).prime)
+(true, false)
 ```
 """
-node_multiplier(node::UInt64, base::Integer) = base == 2 ? one(UInt64) : node_shift(splitmix64(node), base - 1) + 1
+struct DigitBase
+    radix::UInt64
+    prime::Bool
+    function DigitBase(base::Integer)
+        radix = UInt64(base)
+        return new(radix, isprime(radix))
+    end
+end
+
+"""
+    node_multiplier(node::UInt64, base::DigitBase) -> UInt64
+
+Return the multiplier that `node` applies to its digit, uniform on the numbers in `1:(base - 1)` coprime to `base`.
+Each draw hashes `node` again, and a draw that shares a factor with `base` is rejected.
+A prime base accepts the first draw. Base 2 has only the multiplier 1 and skips the hash.
+
+# Examples
+
+```jldoctest
+julia> QuasiMonteCarlo.node_multiplier(UInt64(12345), QuasiMonteCarlo.DigitBase(2))
+0x0000000000000001
+
+julia> all(isodd(QuasiMonteCarlo.node_multiplier(UInt64(node), QuasiMonteCarlo.DigitBase(4))) for node in 1:100)
+true
+```
+"""
+function node_multiplier(node::UInt64, base::DigitBase)
+    base.radix == 2 && return one(UInt64)
+    while true
+        node = splitmix64(node)
+        multiplier = node_shift(node, base.radix - 1) + 1
+        (base.prime || isone(gcd(multiplier, base.radix))) && return multiplier
+    end
+end
 
 """
     add_mod(digit::T, shift::T, base::T) where {T <: Unsigned} -> T
@@ -214,7 +257,7 @@ function add_mod(digit::T, shift::T, base::T) where {T <: Unsigned}
 end
 
 """
-    permute_digit(node::UInt64, digit::UInt64, base::UInt64) -> UInt64
+    permute_digit(node::UInt64, digit::UInt64, base::DigitBase) -> UInt64
 
 Return `h·digit + g mod base`, with multiplier `h` and shift `g` from the hash `node`.
 Throw a `DomainError` if `digit` is not a base-`base` digit.
@@ -222,21 +265,17 @@ Throw a `DomainError` if `digit` is not a base-`base` digit.
 # Examples
 
 ```jldoctest
-julia> sort([QuasiMonteCarlo.permute_digit(UInt64(7), UInt64(digit), UInt64(5)) for digit in 0:4])
-5-element Vector{UInt64}:
- 0x0000000000000000
- 0x0000000000000001
- 0x0000000000000002
- 0x0000000000000003
- 0x0000000000000004
+julia> sort([QuasiMonteCarlo.permute_digit(UInt64(7), UInt64(digit), QuasiMonteCarlo.DigitBase(6)) for digit in 0:5]) == 0:5
+true
 ```
 """
-function permute_digit(node::UInt64, digit::UInt64, base::UInt64)
-    digit < base || throw(DomainError(digit, "a base-$base digit must lie in 0:$(base - 1)"))
+function permute_digit(node::UInt64, digit::UInt64, base::DigitBase)
+    radix = base.radix
+    digit < radix || throw(DomainError(digit, "a base-$radix digit must lie in 0:$(radix - 1)"))
     multiplier = node_multiplier(node, base)
     # Every base-2 multiplier is 1, so base 2 skips the 128-bit division.
-    scaled = isone(multiplier) ? digit : (widemul(multiplier, digit) % base) % UInt64
-    return add_mod(scaled, node_shift(node, base), base)
+    scaled = isone(multiplier) ? digit : (widemul(multiplier, digit) % radix) % UInt64
+    return add_mod(scaled, node_shift(node, radix), radix)
 end
 
 function randomize_bits!(
@@ -246,13 +285,14 @@ function randomize_bits!(
     ) where {T <: Integer}
     pad, n, d = size(origin_bits)
     seed = rand(R.rng, UInt64)
+    base = DigitBase(R.base)
     for dimension in 1:d
         root = root_node(seed, dimension)
         for point in 1:n
             node = root
             for k in 1:pad
                 digit = origin_bits[k, point, dimension]
-                random_bits[k, point, dimension] = T(permute_digit(node, UInt64(digit), UInt64(R.base)))
+                random_bits[k, point, dimension] = T(permute_digit(node, UInt64(digit), base))
                 node = child_node(node, digit)
             end
         end
