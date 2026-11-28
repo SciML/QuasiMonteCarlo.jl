@@ -536,11 +536,33 @@ end
     decoded = [QuasiMonteCarlo.bits2unif(Float16, [digit], 1031) for digit in 0:1030]
     @test all(0 .< decoded .< 1)
     @test floor.(Int, 1031 .* Float64.(decoded)) == 0:1030
-    @test [QuasiMonteCarlo.round_into_cell(Float16, 1 - 2.0^-11, 2.0^-11), QuasiMonteCarlo.round_into_cell(Float16, 0.0, 2.0^-11)] == Float16[1 - 2.0^-11, 2.0^-12]
+    @test [QuasiMonteCarlo.round_into_cell(Float16, 2047, 2048), QuasiMonteCarlo.round_into_cell(Float16, 0, 2048)] == Float16[1 - 2.0^-11, 2.0^-12]
+    @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 0, 4096)
+    @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 3, 3)
+    @test_throws DomainError QuasiMonteCarlo.bits2unif(Float16, [1], 2053)
     # The midpoint of [0.5 + 2^-53, 0.5 + 2^-52) ties to its upper edge in Float64.
     @test QuasiMonteCarlo.bits2unif(Float64, [1; zeros(Int, 51); 1], 2) == 0.5 + 2.0^-53
-    # 2^1024 overflows Float64, and the cell midpoint 2^-1025 is a subnormal.
-    @test QuasiMonteCarlo.bits2unif(Float64, zeros(Int, 1024), 2) == 2.0^-1025
+    # Digits past b^m = maxintfloat(T) are ignored, so 1024 zero bits give the 53-digit cell midpoint.
+    @test QuasiMonteCarlo.bits2unif(Float64, zeros(Int, 1024), 2) == 2.0^-54
+    @test QuasiMonteCarlo.bits2unif(Float32, [0; ones(Int, 31)], 2) == prevfloat(0.5f0)
+end
+
+@testset "bits2unif puts each point in its exact leading-digit cell" begin
+    # Float64(1/3) < 1/3, so a sum of digit weights puts 0.1000…₃ in the first third.
+    thirds = [3 * Rational{BigInt}(QuasiMonteCarlo.bits2unif(Float64, [digit; zeros(Int, 63)], 3)) for digit in 0:2]
+    @test all(0:2 .<= thirds .< 1:3)
+    rng = Xoshiro(197)
+    for T in (Float16, Float32, Float64), base in (2, 3, 5, 10, 1031), trial in 1:400
+        pad = rand(rng, 1:70)
+        bits = rand(rng, 0:(base - 1), pad)
+        # Values near a cell edge: a run of top or bottom digits after a random prefix.
+        trial % 2 == 0 && (bits[rand(rng, 1:pad):end] .= rand(rng, (0, base - 1)))
+        point = Rational{BigInt}(QuasiMonteCarlo.bits2unif(T, bits, base))
+        resolved = count(digits -> big(base)^digits <= maxintfloat(T), 1:pad)
+        index = sum(big(bits[j]) * big(base)^(resolved - j) for j in 1:resolved; init = big(0))
+        cells = big(base)^resolved
+        @test 0 < point < 1 && index <= point * cells < index + 1
+    end
 end
 
 @testset "Scrambled points stay strictly inside (0, 1)" begin
