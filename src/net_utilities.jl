@@ -79,11 +79,13 @@ function bits2unif(
     ) where {T <: AbstractFloat}
     W = promote_type(T, Float64)
     # First bits are highest order; Horner's rule gives the lower edge of the cell.
-    lower = zero(W)
+    # Dividing the width once per digit underflows gradually, where `b^pad` can overflow.
+    lower, width = zero(W), one(W)
     for j in lastindex(bits):-1:firstindex(bits)
         lower = (lower + bits[j]) / b
+        width /= b
     end
-    return round_into_cell(T, lower, inv(W(b)^length(bits)))
+    return round_into_cell(T, lower, width)
 end
 
 """
@@ -92,8 +94,9 @@ end
 Round the midpoint of the cell `[lower, lower + width)` to `T`, and keep it in the cell where `T` has a value there.
 Clamp the result to `[nextfloat(0), prevfloat(1)]`, so it lies strictly inside the unit interval.
 
-A `T` narrower than `W` can round the midpoint out of its cell, for example the top Float16 cell `[1 - 2^-11, 1)` to 1.
-The result then moves one step back toward the cell.
+Rounding can move the midpoint out of its cell: the top Float16 cell `[1 - 2^-11, 1)` rounds to 1.
+A tie at the upper edge does it at any precision.
+The result then moves one step back into the cell, if `T` has a value there.
 
 # Examples
 
@@ -110,13 +113,11 @@ true
 function round_into_cell(::Type{T}, lower::W, width::W) where {T <: AbstractFloat, W <: AbstractFloat}
     middle = lower + width / 2
     rounded = T(middle)
-    if precision(T) < precision(W)
-        upper = lower + width
-        if rounded >= upper
-            rounded = prevfloat(rounded)
-        elseif rounded < lower
-            rounded = nextfloat(rounded)
-        end
+    upper = lower + width
+    if rounded >= upper && prevfloat(rounded) >= lower
+        rounded = prevfloat(rounded)
+    elseif rounded < lower && nextfloat(rounded) < upper
+        rounded = nextfloat(rounded)
     end
     return clamp(rounded, nextfloat(zero(T)), prevfloat(one(T)))
 end
