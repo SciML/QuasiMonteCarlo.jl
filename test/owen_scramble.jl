@@ -65,14 +65,16 @@ end
 end
 
 @testset "OwenScramble: constructors keep the requested integer type" begin
-    inferred = OwenScramble(base = Int32(2), pad = Int32(32), rng = Xoshiro(1))
     for scramble in (OwenScramble{Int32}(2, 32, Xoshiro(1)), OwenScramble{Int32}(base = 2, pad = 32, rng = Xoshiro(1)))
+        inferred = OwenScramble(base = Int32(2), pad = Int32(32), rng = Xoshiro(1))
         @test scramble isa OwenScramble{Int32} && scramble.base === Int32(2) && scramble.pad === Int32(32)
         @test randomize([0.1 0.6; 0.3 0.8], scramble) == randomize([0.1 0.6; 0.3 0.8], inferred)
     end
     @test OwenScramble(base = Int16(2), pad = Int32(8)) isa OwenScramble{Int32}
-    @test_throws ArgumentError("OwenScramble needs a base of at least 2, got 1") OwenScramble(base = 1)
+    @test_throws ArgumentError("OwenScramble needs a base in 2:typemax(UInt64), got 1") OwenScramble(base = 1)
     @test_throws ArgumentError OwenScramble{Int32}(base = 0)
+    @test_throws ArgumentError OwenScramble(base = big(2)^64, pad = big(1))
+    @test OwenScramble(base = big(typemax(UInt64)), pad = big(1)).base == typemax(UInt64)
 end
 
 @testset "OwenScramble: a composite base scrambles each quarter to one quarter" begin

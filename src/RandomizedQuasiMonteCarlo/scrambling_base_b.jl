@@ -67,7 +67,7 @@ Nested Uniform Scramble, also known as Owen's scramble.
 
 # Fields
 
-- `base::Integer`: Base of the digits being scrambled, at least 2.
+- `base::Integer`: Base of the digits being scrambled, in `2:typemax(UInt64)`.
 - `pad::Integer = 32`: Number of base-`base` digits scrambled in each coordinate.
 - `rng::AbstractRNG = Random.TaskLocalRNG()`: Random-number generator from which each
   `randomize` call draws one 64-bit seed.
@@ -117,7 +117,8 @@ Base.@kwdef struct OwenScramble{I <: Integer} <: ScrambleMethod
     rng::AbstractRNG = Random.TaskLocalRNG()
     function OwenScramble{I}(base::Integer, pad::Integer, rng::AbstractRNG) where {I <: Integer}
         scramble = new{I}(base, pad, rng)
-        scramble.base >= 2 || throw(ArgumentError("OwenScramble needs a base of at least 2, got $base"))
+        # The digit code works in `UInt64`.
+        2 <= scramble.base <= typemax(UInt64) || throw(ArgumentError("OwenScramble needs a base in 2:typemax(UInt64), got $base"))
         return scramble
     end
 end
