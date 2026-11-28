@@ -229,16 +229,19 @@ end
     end
 end
 
+"""Return the exact index of the width-`1/n` cell of each point; a Float16 product `n * x` rounds."""
+cell_indices(points::AbstractVector{<:Real}, n::Integer) = [floor(Int, n * Rational{BigInt}(point)) for point in points]
+
 @testset "A $Scramble sample in Float16 keeps every first-digit cell of base 1031" for Scramble in (OwenScramble, MatousekScramble, DigitalShift)
-    # Float16 holds only 986 distinct values of i/1031, so unscrambled Float16 points lose 45 cells.
+    # Unscrambled Faure points built in Float16 hold only 986 of the 1031 first digits.
     base = n = 1031
-    sampler = VanDerCorputSample(; base, R = Scramble(; base, pad = 2, rng = Xoshiro(1)))
-    points = QuasiMonteCarlo.sample(n, 1, sampler, Float16)
-    @test points isa Vector{Float16}
-    @test sort(floor.(Int, n .* points)) == 0:(n - 1)
-    for matrices in (collect(DesignMatrix(n, 1, sampler, 2, Float16)), QuasiMonteCarlo.generate_design_matrices(n, 1, sampler, 2, Float16))
-        @test all(matrix isa Matrix{Float16} && sort(floor.(Int, n .* vec(matrix))) == 0:(n - 1) for matrix in matrices)
+    sampler = FaureSample(R = Scramble(; base, pad = 2, rng = Xoshiro(1)))
+    first_coordinates = [QuasiMonteCarlo.sample(n, base - 1, sampler, Float16)[1, :]]
+    for matrices in (collect(DesignMatrix(n, base - 1, sampler, 2, Float16)), QuasiMonteCarlo.generate_design_matrices(n, base - 1, sampler, 2, Float16))
+        @test all(matrix isa Matrix{Float16} for matrix in matrices)
+        append!(first_coordinates, matrix[1, :] for matrix in matrices)
     end
+    @test all(sort(cell_indices(points, n)) == 0:(n - 1) for points in first_coordinates)
 end
 
 @testset "SobolSample" begin
