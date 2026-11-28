@@ -82,7 +82,7 @@ end
         )
     end
 
-    return randomize(_faure_samples(n, n_digits, dimension, T), S.R)
+    return randomize_as(T, _faure_samples(n, n_digits, dimension, unscrambled_type(T, S.R)), S.R)
 end
 
 @fastmath @views function _faure_samples(

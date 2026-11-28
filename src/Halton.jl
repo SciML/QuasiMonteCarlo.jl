@@ -26,11 +26,12 @@ end
     bases = nextprimes(one(n), d)
     n_digits = ceil.(I, log.(bases, n))
     λ = n .÷ bases .^ n_digits
-    halton_seq = Matrix{T}(undef, d, n)
+    W = unscrambled_type(T, S.R)
+    halton_seq = Matrix{W}(undef, d, n)
     for i in axes(halton_seq, 1)
-        halton_seq[i, :] .= _vdc(λ[i], n_digits[i], bases[i], T; n)
+        halton_seq[i, :] .= _vdc(λ[i], n_digits[i], bases[i], W; n)
     end
-    return randomize(halton_seq, S.R)
+    return randomize_as(T, halton_seq, S.R)
 end
 
 # @fastmath @views function vdc(n::I, base::Vector{I}, F=Float64) where I <: Integer

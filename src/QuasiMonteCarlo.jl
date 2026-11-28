@@ -335,6 +335,45 @@ true
 """
 randomize(x, S::NoRand) = x
 
+"""
+    unscrambled_type(::Type{T}, R::RandomizationMethod) -> Type
+
+Return the element type of the points a sampler builds before `R` randomizes them into `T`.
+A scramble reads digits beyond the precision of a narrow `T`, so it gets at least `Float64`.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.unscrambled_type(Float16, Shift())
+Float16
+
+julia> QuasiMonteCarlo.unscrambled_type(Float16, DigitalShift(base = 2))
+Float64
+```
+"""
+unscrambled_type(::Type{T}, R::RandomizationMethod) where {T} = T
+
+"""
+    randomize_as(::Type{T}, x, R::RandomizationMethod)
+
+Randomize the points `x` of element type `unscrambled_type(T, R)` with `R`, and return points of type `T`.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> eltype(QuasiMonteCarlo.randomize_as(Float16, [0.25 0.75], DigitalShift(base = 2)))
+Float16
+```
+"""
+function randomize_as(::Type{T}, x, R::RandomizationMethod) where {T}
+    eltype(x) == T || throw(ArgumentError("points of type $(eltype(x)) must have type $T before $R"))
+    return randomize(x, R)
+end
+
 include("RandomizedQuasiMonteCarlo/shifting.jl")
 include("RandomizedQuasiMonteCarlo/scrambling_base_b.jl")
 include("RandomizedQuasiMonteCarlo/iterators.jl")

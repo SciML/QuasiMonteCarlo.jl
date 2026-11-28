@@ -39,8 +39,24 @@ The scramble methods implementer are
 """
 abstract type ScrambleMethod <: RandomizationMethod end
 
-function randomize(x, R::ScrambleMethod)
-    random_x = permutedims(copy(x))
+randomize(x, R::ScrambleMethod) = scramble_into(eltype(x), x, R)
+
+"""
+    scramble_into(::Type{T}, x::AbstractMatrix{<:Real}, R::ScrambleMethod) -> Matrix{T}
+
+Scramble the digits of the points `x` with `R`, and decode them into `T`.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.scramble_into(Float16, [0.25 0.75], DigitalShift(base = 2)) isa Matrix{Float16}
+true
+```
+"""
+function scramble_into(::Type{T}, x::AbstractMatrix{<:Real}, R::ScrambleMethod) where {T <: Real}
+    random_x = Matrix{T}(undef, reverse(size(x)))
     randomize!(random_x, permutedims(x), R)
     return permutedims(random_x)
 end
@@ -71,7 +87,7 @@ end
 
 function randomize!(
         random_points::AbstractMatrix{T},
-        points::AbstractMatrix{T}, R::OwenScramble
+        points::AbstractMatrix{<:Real}, R::OwenScramble
     ) where {T <: Real}
     @assert size(points) == size(random_points)
     b = R.base
@@ -173,7 +189,7 @@ end
 
 function randomize!(
         random_points::AbstractMatrix{T},
-        points::AbstractMatrix{T}, R::ScrambleMethod
+        points::AbstractMatrix{<:Real}, R::ScrambleMethod
     ) where {T <: Real}
     @assert size(points) == size(random_points)
     b = R.base
@@ -302,3 +318,14 @@ function randomize_bits!(
     end
     return random_bits
 end
+
+"""
+    DigitScramble
+
+Union of the built-in scrambles. Samplers build points for them in at least `Float64`.
+A custom `ScrambleMethod` gets points of the requested type through its own `randomize`.
+"""
+const DigitScramble = Union{OwenScramble, MatousekScramble, DigitalShift}
+
+unscrambled_type(::Type{T}, R::DigitScramble) where {T} = promote_type(T, Float64)
+randomize_as(::Type{T}, x::AbstractMatrix{<:Real}, R::DigitScramble) where {T <: Real} = scramble_into(T, x, R)

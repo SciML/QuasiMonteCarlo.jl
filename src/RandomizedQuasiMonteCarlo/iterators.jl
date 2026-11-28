@@ -212,12 +212,12 @@ unrandomized_points(n, d, sampler, T) = reshape(sample(n, d, (@set sampler.R = N
 
 ## OwenScramble
 function initialize(n, d, sampler, R::OwenScramble, T::DataType = Float64)
-    points = permutedims(unrandomized_points(n, d, sampler, T))
+    points = permutedims(unrandomized_points(n, d, sampler, unscrambled_type(T, R)))
 
     b = R.base
     bits = unif2bits(points, b, pad = R.pad)
     random_bits = similar(bits)
-    random_points = similar(points)
+    random_points = similar(points, T)
     indices = which_permutation(bits, R.base)
     return random_points, random_bits, bits, indices
 end
@@ -239,12 +239,12 @@ end
 ## Other scramble
 
 function initialize(n, d, sampler, R::ScrambleMethod, T::DataType = Float64)
-    points = permutedims(unrandomized_points(n, d, sampler, T))
+    points = permutedims(unrandomized_points(n, d, sampler, unscrambled_type(T, R)))
 
     b = R.base
     bits = unif2bits(points, b, pad = R.pad)
     random_bits = similar(bits)
-    random_points = similar(points)
+    random_points = similar(points, T)
     return random_points, random_bits, bits
 end
 
