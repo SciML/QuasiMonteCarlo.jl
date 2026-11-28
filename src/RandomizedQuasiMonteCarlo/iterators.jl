@@ -303,9 +303,10 @@ bounds form maps every coordinate to its corresponding interval `[lb[i], ub[i]]`
 
 # Throws
 
-- `AssertionError`: If the bounds have different lengths or a lower bound
-  exceeds its corresponding upper bound.
-- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid.
+- `AssertionError`: In the bounds form, if `n ≤ 0`, the bounds have different
+  lengths, or a lower bound exceeds its corresponding upper bound.
+- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid
+  in the unit-box form.
 
 # Examples
 
@@ -345,6 +346,8 @@ function generate_design_matrices(
         n, lb, ub, sampler,
         num_mats = 2
     )
+    # Validation and scaling each read the bounds, so a single-pass iterator is read into an array first.
+    lb, ub = collect(lb), collect(ub)
     _check_sequence(lb, ub, n)
 
     # Generate a vector of num_mats independent "randomized" version of the QMC sequence
