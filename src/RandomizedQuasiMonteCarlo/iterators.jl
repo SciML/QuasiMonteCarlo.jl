@@ -89,8 +89,23 @@ mutable struct RandomDesignMat{T <: Real} <: AbstractDesignMatrix
     count::Int
 end
 
+"""
+    SamplerDesignMat{T, S <: DeterministicSamplingAlgorithm} <: AbstractDesignMatrix
+
+Create an iterator that samples each matrix from `sampler`, whose randomization draws anew
+from its `rng` on every call, so the matrices equal successive calls to `sample`.
+One can use the common [`DesignMatrix`](@ref) interface to create the iterator.
+"""
+struct SamplerDesignMat{T, S <: DeterministicSamplingAlgorithm} <: AbstractDesignMatrix
+    n::Int
+    d::Int
+    sampler::S
+    count::Int
+end
+
 Base.eltype(::Type{OwenDesignMat{T, I, F}}) where {T, I, F} = Matrix{T}
 Base.eltype(::Type{ScrambleDesignMat{T, I}}) where {T, I} = Matrix{T}
+Base.eltype(::Type{SamplerDesignMat{T, S}}) where {T, S} = Matrix{T}
 Base.eltype(::Type{ShiftDesignMat{T}}) where {T} = Matrix{T}
 Base.eltype(::Type{DistributionDesignMat{T}}) where {T} = Matrix{T}
 Base.eltype(::Type{RandomDesignMat{T}}) where {T} = Matrix{T} # TODO one could create a type for AbstractDistribution to include RandomDesignMat and DistributionDesignMat
@@ -180,6 +195,35 @@ function DesignMatrix(
 end
 
 function DesignMatrix(
+        N, d, S::DigitalNetSample, R::ScrambleMethod, num_mats::Integer, T::DataType = Float64
+    )
+    return digital_net_design_matrix(N, d, S, R, num_mats, T)
+end
+
+function DesignMatrix(
+        N, d, S::DigitalNetSample, R::OwenScramble, num_mats::Integer, T::DataType = Float64
+    )
+    return digital_net_design_matrix(N, d, S, R, num_mats, T)
+end
+
+"""
+    digital_net_design_matrix(n, d, S::DigitalNetSample, R::ScrambleMethod, num_mats, T)
+
+A [`SamplerDesignMat`](@ref) of `num_mats` matrices, each `sample(n, d, S, T)` with `S`
+randomized by `R`, so each matrix scrambles the digits as direct sampling does. It checks
+the request before it returns, as `sample` does.
+"""
+function digital_net_design_matrix(
+        n, d, S::DigitalNetSample, R::ScrambleMethod, num_mats::Integer, ::Type{T}
+    ) where {T}
+    # The keyword constructor rejects a scramble together with a held shift.
+    sampler = DigitalNetSample(S.generating_matrices; R, shift = S.shift, pad = S.pad)
+    _check_net_size(n, d, sampler.generating_matrices)
+    _check_net_scramble(R, eltype(sampler.generating_matrices))
+    return SamplerDesignMat{T, typeof(sampler)}(n, d, sampler, num_mats)
+end
+
+function DesignMatrix(
         N,
         d,
         S::DeterministicSamplingAlgorithm,
@@ -198,6 +242,7 @@ end
 
 next!(DM::OwenDesignMat) = scramble!(DM.X, DM.random_bits, DM.bits, DM.indices, DM.R)
 next!(DM::ScrambleDesignMat) = scramble!(DM.X, DM.random_bits, DM.bits, DM.R)
+next!(DM::SamplerDesignMat{T}) where {T} = sample(DM.n, DM.d, DM.sampler, T)
 next!(DM::ShiftDesignMat) = randomize!(DM.X, DM.R)
 next!(DM::DistributionDesignMat) = rand!(DM.D, DM.X)
 next!(DM::RandomDesignMat) = rand!(DM.X)

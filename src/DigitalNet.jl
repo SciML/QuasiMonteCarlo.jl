@@ -25,6 +25,7 @@ keep `pad` digits and give the cells that `randomize` gives. `MatousekScramble` 
 into every point, `scramble_generators`), from `O(pad²)` work per column rather than per
 point. `OwenScramble` is applied to the digits of the points. Floats from other
 randomizations are `randomize` of the unscrambled floats, and digit words reject them.
+A [`DesignMatrix`](@ref) of a scramble gives the matrices of successive `sample` calls.
 
 A `shift` (one left-aligned word per dimension, `R = NoRand()`) is XORed into every point
 of the net instead. Give it with the `pad` of its scramble, which sets the float cells.

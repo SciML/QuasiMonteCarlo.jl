@@ -819,9 +819,8 @@ end
         cells = floor.(randomize(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol)), scramble()) .* 2.0^pad)
         @test points == (cells .+ 0.5) ./ 2.0^pad
         @test scrambled_net_words(sobol, Scramble, n, d, 3, pad) == UInt32.(cells) .<< (32 - pad)
-        # A design matrix scrambles the points with the same draws, so it gives the same cells.
-        matrix = first(QuasiMonteCarlo.DesignMatrix(n, d, DigitalNetSample(sobol), scramble(), 1))
-        @test floor.(matrix .* 2.0^pad) == cells
+        # A design matrix samples with the same draws, so it gives the same points.
+        @test first(QuasiMonteCarlo.DesignMatrix(n, d, DigitalNetSample(sobol), scramble(), 1)) == points
     end
     @test all(iszero, scrambled_net_words(sobol, Scramble, n, d, 3, 20) .& 0x00000fff)
 
@@ -867,6 +866,29 @@ end
     @test all(0 .< QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 32)), Float16) .< 1)
     @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 33)))
     @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 3, pad = 8)))
+end
+
+@testset "A DigitalNetSample design matrix of $Scramble samples as successive direct calls" for Scramble in (OwenScramble, MatousekScramble, DigitalShift)
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    scramble() = Scramble(base = 2, pad = 8, rng = Xoshiro(3))
+    for T in (Float16, Float32, Float64, UInt32)
+        # Each matrix is the next direct sample from an identically seeded RNG.
+        R = scramble()
+        direct = [QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R), T) for _ in 1:3]
+        @test allunique(direct)
+        @test collect(DesignMatrix(n, d, DigitalNetSample(sobol), scramble(), 3, T)) == direct
+        @test collect(DesignMatrix(n, d, DigitalNetSample(sobol; R = scramble()), 3, T)) == direct
+        @test generate_design_matrices(n, d, DigitalNetSample(sobol; R = scramble()), 3, T) == direct
+        @test eltype(DesignMatrix(n, d, DigitalNetSample(sobol), scramble(), 3, T)) == Matrix{T}
+    end
+    # The iterator rejects what direct sampling rejects, when it is created.
+    for bad in (Scramble(base = 3, pad = 8), Scramble(base = 2, pad = 33))
+        @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = bad))
+        @test_throws ArgumentError DesignMatrix(n, d, DigitalNetSample(sobol), bad, 2)
+    end
+    @test_throws ArgumentError DesignMatrix(n, d + 1, DigitalNetSample(sobol), scramble(), 2)
+    @test_throws ArgumentError DesignMatrix(n, d, DigitalNetSample(sobol; shift = zeros(UInt32, d), pad = 8), scramble(), 2)
 end
 
 @testset "DigitalNetSample: empty requests and invalid dimensions" begin
