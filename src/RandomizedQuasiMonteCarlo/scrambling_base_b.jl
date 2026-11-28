@@ -127,26 +127,27 @@ function OwenScramble(base::Integer, pad::Integer, rng::AbstractRNG)
     return OwenScramble{promote_type(typeof(base), typeof(pad))}(base, pad, rng)
 end
 
-"""Odd 64-bit constant `2^64 / φ` that SplitMix64 adds to its state."""
+"""Odd 64-bit constant `2^64 / φ`, the SplitMix64 state increment, added before each mix."""
 const GOLDEN_GAMMA = 0x9e3779b97f4a7c15
 
 """
-    splitmix64(word::Unsigned) -> UInt64
+    mix64(word::Unsigned) -> UInt64
 
-Return the SplitMix64 output for state `word`: a bijective avalanche of 64 bits.
+Return Pelle Evensen's Moremur mix of `word + GOLDEN_GAMMA`: a bijective avalanche of 64 bits.
+Moremur has the shape of the SplitMix64 finalizer, with constants closer to a random permutation.
 
 # Examples
 
 ```jldoctest
-julia> QuasiMonteCarlo.splitmix64(0x0)
-0xe220a8397b1dcdaf
+julia> QuasiMonteCarlo.mix64(0x0)
+0xb70fb2cc55af013f
 ```
 """
-function splitmix64(word::Unsigned)
+function mix64(word::Unsigned)
     mixed = UInt64(word) + GOLDEN_GAMMA
-    mixed = (mixed ⊻ (mixed >> 30)) * 0xbf58476d1ce4e5b9
-    mixed = (mixed ⊻ (mixed >> 27)) * 0x94d049bb133111eb
-    return mixed ⊻ (mixed >> 31)
+    mixed = (mixed ⊻ (mixed >> 27)) * 0x3c79ac492ba7b653
+    mixed = (mixed ⊻ (mixed >> 33)) * 0x1c69b3f74ac4ae35
+    return mixed ⊻ (mixed >> 27)
 end
 
 """
@@ -161,13 +162,13 @@ julia> QuasiMonteCarlo.root_node(UInt64(0), 1) != QuasiMonteCarlo.root_node(UInt
 true
 ```
 """
-root_node(seed::UInt64, dimension::Integer) = splitmix64(seed ⊻ splitmix64(UInt64(dimension)))
+root_node(seed::UInt64, dimension::Integer) = mix64(seed ⊻ mix64(UInt64(dimension)))
 
 """
     child_node(node::UInt64, digit::Integer) -> UInt64
 
 Return the hash of the child that `digit` selects below `node` in the digit tree.
-Distinct digits give distinct children, as `splitmix64` is a bijection.
+Distinct digits give distinct children, as `mix64` is a bijection.
 
 # Examples
 
@@ -176,7 +177,7 @@ julia> QuasiMonteCarlo.child_node(UInt64(0), 0) != QuasiMonteCarlo.child_node(UI
 true
 ```
 """
-child_node(node::UInt64, digit::Integer) = splitmix64(node + (UInt64(digit) + 1) * GOLDEN_GAMMA)
+child_node(node::UInt64, digit::Integer) = mix64(node + (UInt64(digit) + 1) * GOLDEN_GAMMA)
 
 """
     node_shift(node::UInt64, base::Integer) -> UInt64
@@ -234,7 +235,7 @@ true
 @inline function node_multiplier(node::UInt64, base::DigitBase)
     base.radix == 2 && return one(UInt64)
     while true
-        node = splitmix64(node)
+        node = mix64(node)
         multiplier = node_shift(node, base.radix - 1) + 1
         (base.prime || isone(gcd(multiplier, base.radix))) && return multiplier
     end

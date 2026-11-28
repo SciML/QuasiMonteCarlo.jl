@@ -20,9 +20,10 @@ function scramble_digits(digit_columns::AbstractMatrix{<:Integer}, base::Integer
 end
 
 @testset "OwenScramble: hash reference values" begin
-    # First two outputs of the SplitMix64 reference generator seeded with 0.
-    @test QuasiMonteCarlo.splitmix64(0x00) == 0xe220a8397b1dcdaf
-    @test QuasiMonteCarlo.splitmix64(QuasiMonteCarlo.GOLDEN_GAMMA) == 0x6e789e6aa1b965f4
+    # Moremur of γ, 2γ and 1, from a C build of Evensen's reference code.
+    @test QuasiMonteCarlo.mix64(0x00) == 0xb70fb2cc55af013f
+    @test QuasiMonteCarlo.mix64(QuasiMonteCarlo.GOLDEN_GAMMA) == 0x48351dbe177366f6
+    @test QuasiMonteCarlo.mix64(0x01 - QuasiMonteCarlo.GOLDEN_GAMMA) == 0x3c02aa47758292bd
     @test QuasiMonteCarlo.node_shift(UInt64(0), 3) == 0
     @test QuasiMonteCarlo.node_shift(typemax(UInt64), 3) == 2
     # The gap between sibling hashes must depend on the parent; a hash linear in its key fails this.
