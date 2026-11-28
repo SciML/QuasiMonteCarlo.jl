@@ -863,6 +863,18 @@ end
     # One digit of a two-point net: the scrambled cells are [0, ½) and [½, 1), so the points are their midpoints.
     one_digit = DigitalNetSample(fill(0x80000000, 1, 1); R = OwenScramble(base = 2, pad = 1, rng = Xoshiro(1)))
     @test sort(vec(QuasiMonteCarlo.sample(2, 1, one_digit))) == [0.25, 0.75]
+    # Fewer digits than points: the scramble keeps one digit, so two points share each cell.
+    two_columns = DigitalNetSample(UInt32[0x80000000 0x40000000]; R = OwenScramble(base = 2, pad = 1, rng = Xoshiro(1)))
+    @test sort(vec(QuasiMonteCarlo.sample(4, 1, two_columns))) == [0.25, 0.25, 0.75, 0.75]
+    # Any number of points: the first n points of the net are in distinct cells of ⌈log₂ n⌉ digits.
+    for count in (1, 3, 5, 37)
+        points = QuasiMonteCarlo.sample(count, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 32, rng = Xoshiro(count))))
+        @test size(points) == (d, count)
+        @test all(allunique(floor.(row .* 2^ndigits(count - 1; base = 2))) for row in eachrow(points))
+    end
+    # A single point is uniform: its mean over 4000 seeds is within 4 standard errors of ½.
+    draws = [only(QuasiMonteCarlo.sample(1, 1, DigitalNetSample(sobol; R = OwenScramble(base = 2, rng = Xoshiro(seed))))) for seed in 1:4000]
+    @test abs(mean(draws) - 0.5) < 4 * sqrt(1 / 12 / length(draws))
     @test all(0 .< QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 32)), Float16) .< 1)
     @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 33)))
     @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 3, pad = 8)))
@@ -882,6 +894,8 @@ end
         @test generate_design_matrices(n, d, DigitalNetSample(sobol; R = scramble()), 3, T) == direct
         @test eltype(DesignMatrix(n, d, DigitalNetSample(sobol), scramble(), 3, T)) == Matrix{T}
     end
+    R = scramble()
+    @test collect(DesignMatrix(3, d, DigitalNetSample(sobol), scramble(), 2)) == [QuasiMonteCarlo.sample(3, d, DigitalNetSample(sobol; R)) for _ in 1:2]
     # The iterator rejects what direct sampling rejects, when it is created.
     for bad in (Scramble(base = 3, pad = 8), Scramble(base = 2, pad = 33))
         @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = bad))

@@ -138,18 +138,17 @@ end
 getpermset(m::Integer, b::Integer) = getpermset(Random.TaskLocalRNG(), m, b)
 
 """
-    which_permutation(bits::AbstractArray{<:Integer,3}, b)
+    which_permutation(bits::AbstractArray{<:Integer,3}, b, m = logi(b, n))
 
 This function is used in Nested Uniform Scramble.
 It assigns for each point (in every dimension) `m` number corresponding to its location on the slices 1, 1/b, 1/b², ..., 1/bᵐ⁻¹ of the axes [0,1[.
 This also can be used to verify some equidistribution prorepreties.
 Here we create the `indices` array `m`, and not `pad`. Indeed `(t,m,d)-net` in base `b` are scrambled up to the `1/bᵐ` component.
 Higher order components are just used i.i.d. `Uₖ ∼ 𝐔({0:b-1})` in `owen_scramble_bit!`.
+By default `n = size(bits, 2)` must be `b^m`; an explicit `m ≥ 1` takes any `n`.
 """
-function which_permutation(bits::AbstractArray, b::I) where {I <: Integer}
+function which_permutation(bits::AbstractArray, b::I, m::Integer = logi(b, size(bits, 2))) where {I <: Integer}
     n, d = size(bits)[2:end]
-    m = logi(b, n)
-
     indices = zeros(I, m, n, d)
     for j in axes(bits, 3)
         which_permutation!(@view(indices[:, :, j]), bits[:, :, j], b)

@@ -23,7 +23,7 @@ holding its leading `8 * sizeof(T)` binary digits. `R` may be `NoRand`,
 keep `pad` digits and give the cells that `randomize` gives. `MatousekScramble` and
 `DigitalShift` are applied to the generating matrices (`L C`, then a digit shift XORed
 into every point, `scramble_generators`), from `O(pad²)` work per column rather than per
-point. `OwenScramble` is applied to the digits of the points. Floats from other
+point. `OwenScramble` is applied to the digits of the points, for any `n` and `pad`. Floats from other
 randomizations are `randomize` of the unscrambled floats, and digit words reject them.
 A [`DesignMatrix`](@ref) of a scramble gives the matrices of successive `sample` calls.
 
@@ -245,8 +245,10 @@ end
     _scrambled_net_digits(n, d, C::AbstractMatrix{U}, R::OwenScramble)
 
 The first `n` points of the digital net with generating matrices `C` in its leading `d`
-dimensions, with the leading `R.pad` binary digits of each word scrambled by `R` as
-`randomize` scrambles the digits of a point, and the digits after them cleared.
+dimensions, with the leading `R.pad` binary digits of each word scrambled by `R`, and the
+digits after them cleared. The first `m = min(pad, ⌈log₂ n⌉)` digits (at least one) get
+nested permutations and the digits after them i.i.d. uniform digits, as `randomize` does
+when `n` is a power of 2, from the same draws.
 """
 function _scrambled_net_digits(
         n::Integer, d::Integer, C::AbstractMatrix{U}, R::OwenScramble
@@ -258,7 +260,9 @@ function _scrambled_net_digits(
     # `bits[:, i, s]` holds the digits of point `i` in dimension `s`, as `randomize!` lays them out.
     bits = [typeof(R.base)((word >> (width - k)) & one(U)) for k in 1:R.pad, word in permutedims(words)]
     random_bits = similar(bits)
-    randomize_bits!(random_bits, bits, which_permutation(bits, R.base), R)
+    # `ndigits(n - 1; base = 2)` is ⌈log₂ n⌉ for `n ≥ 2`, and 1 for one point.
+    m = min(Int(R.pad), ndigits(n - 1; base = 2))
+    randomize_bits!(random_bits, bits, which_permutation(bits, R.base, m), R)
     return U[digits_to_word(U, @view random_bits[:, i, s]) for s in axes(bits, 3), i in axes(bits, 2)]
 end
 
