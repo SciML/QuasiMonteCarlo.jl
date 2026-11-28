@@ -537,6 +537,10 @@ end
     @test all(0 .< decoded .< 1)
     @test floor.(Int, 1031 .* Float64.(decoded)) == 0:1030
     @test [QuasiMonteCarlo.round_into_cell(Float16, 1 - 2.0^-11, 2.0^-11), QuasiMonteCarlo.round_into_cell(Float16, 0.0, 2.0^-11)] == Float16[1 - 2.0^-11, 2.0^-12]
+    # The midpoint of [0.5 + 2^-53, 0.5 + 2^-52) ties to its upper edge in Float64.
+    @test QuasiMonteCarlo.bits2unif(Float64, [1; zeros(Int, 51); 1], 2) == 0.5 + 2.0^-53
+    # 2^1024 overflows Float64, and the cell midpoint 2^-1025 is a subnormal.
+    @test QuasiMonteCarlo.bits2unif(Float64, zeros(Int, 1024), 2) == 2.0^-1025
 end
 
 @testset "Scrambled points stay strictly inside (0, 1)" begin
