@@ -291,8 +291,9 @@ end
         [2.0f0^-24 prevfloat(1.0f0)]
     @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(typemax(UInt64), 1, 1))) ==
         [2.0^-53 prevfloat(1.0)]
+    # `Int128` keeps `2^53` from wrapping to 0 where `Int` is `Int32`.
     @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(typemax(UInt64), 1, 1)), Rational{Int128}) ==
-        [1 // 2^53 (2^53 - 1) // 2^53]
+        [1 // Int128(2)^53 (Int128(2)^53 - 1) // Int128(2)^53]
 
     # LatNet Builder `-O net` output for the Joe-Kuo nets, cut to 3 dimensions and 5 columns.
     latnet = """
