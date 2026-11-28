@@ -364,26 +364,40 @@ vector of shifts, one per dimension. Sample them as
 function scramble_generators(
         generating_matrices::AbstractMatrix{U}, d::Integer, R::DigitalMatrixScramble
     ) where {U <: Unsigned}
-    width = 8 * sizeof(U)
-    pad = Int(R.pad)
-    if R.base != 2
-        throw(ArgumentError("digital nets are base 2, but the scramble has base $(R.base)"))
-    end
-    if !(1 <= pad <= width)
-        throw(ArgumentError("pad = $pad digits do not fit in a $width-bit word"))
+    check_word_scramble(R, U)
+    if !(0 <= d <= size(generating_matrices, 1))
+        throw(ArgumentError("requested $d dimensions, but the digital net has $(size(generating_matrices, 1)) generating matrices"))
     end
     # Dimension order, so the first `k` dimensions are the same for every `d ≥ k`.
     draws = [draw_digit_words(R.rng, R, U) for _ in 1:d]
-    scrambled = stack(
-        [
-            [multiply_digits(masks, word) for word in generators]
-                for ((masks, _), generators) in zip(draws, eachrow(@view generating_matrices[1:d, :]))
-        ]; dims = 1
-    )
-    return scrambled, last.(draws)
+    scrambled = U[multiply_digits(first(draws[s]), generating_matrices[s, k]) for s in 1:d, k in axes(generating_matrices, 2)]
+    return scrambled, U[last(draw) for draw in draws]
 end
 
 @public scramble_generators
+
+"""
+    check_word_scramble(R::ScrambleMethod, U)
+
+Throw an `ArgumentError` unless `R` scrambles left-aligned base-2 digit words of type `U`:
+`R.base == 2` and `1 ≤ R.pad ≤ 8 * sizeof(U)`.
+"""
+function check_word_scramble(R::ScrambleMethod, ::Type{U}) where {U <: Unsigned}
+    width = 8 * sizeof(U)
+    check_base_two(R)
+    if !(1 <= R.pad <= width)
+        throw(ArgumentError("pad = $(R.pad) digits do not fit in a $width-bit word"))
+    end
+    return
+end
+
+"""Throw an `ArgumentError` unless the scramble `R` is in base 2, the base of a digital net."""
+function check_base_two(R::ScrambleMethod)
+    if R.base != 2
+        throw(ArgumentError("digital nets are base 2, but the scramble has base $(R.base)"))
+    end
+    return
+end
 
 """
     draw_digit_words(rng, R::DigitalMatrixScramble, U)

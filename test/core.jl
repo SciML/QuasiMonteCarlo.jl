@@ -848,7 +848,47 @@ end
     sobol = SobolSeq(d).m .<< (32 .- (1:32)')
     @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt64) == UInt64.(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32)) .<< 32
     @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt16) == UInt16.(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32) .>> 16)
-    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2)), UInt32)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Shift()), UInt32)
+end
+
+@testset "OwenScramble on a DigitalNetSample scrambles the digits of its points" begin
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    for pad in (32, 20, 6)
+        owen() = OwenScramble(base = 2, pad = pad, rng = Xoshiro(3))
+        # The cells of `randomize` for the same draws: floats are their midpoints, and words clear the digits after `pad`.
+        cells = floor.(randomize(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol)), owen()) .* 2.0^pad)
+        @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = owen())) == (cells .+ 0.5) ./ 2.0^pad
+        @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = owen()), UInt32) == UInt32.(cells) .<< (32 - pad)
+    end
+    # One digit of a two-point net: the scrambled cells are [0, ½) and [½, 1), so the points are their midpoints.
+    one_digit = DigitalNetSample(fill(0x80000000, 1, 1); R = OwenScramble(base = 2, pad = 1, rng = Xoshiro(1)))
+    @test sort(vec(QuasiMonteCarlo.sample(2, 1, one_digit))) == [0.25, 0.75]
+    @test all(0 .< QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 32)), Float16) .< 1)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 33)))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 3, pad = 8)))
+end
+
+@testset "DigitalNetSample: empty requests and invalid dimensions" begin
+    d = 4
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    scrambles = (NoRand(), OwenScramble(base = 2, pad = 8), MatousekScramble(base = 2, pad = 8), DigitalShift(base = 2, pad = 8))
+    for R in scrambles, T in (Float64, UInt32)
+        @test size(QuasiMonteCarlo.sample(0, 3, DigitalNetSample(sobol; R), T)) == (3, 0)
+        @test size(QuasiMonteCarlo.sample(UInt(0), 3, DigitalNetSample(sobol; R), T)) == (3, 0)
+        @test size(QuasiMonteCarlo.sample(4, 0, DigitalNetSample(sobol; R), T)) == (0, 4)
+    end
+    matrices, shifts = QuasiMonteCarlo.scramble_generators(sobol, 0, MatousekScramble(base = 2, pad = 8))
+    @test size(matrices) == (0, 32)
+    @test shifts == UInt32[]
+    # An invalid dimension is rejected before the scramble draws from its RNG.
+    for bad_d in (-1, d + 1)
+        rng = Xoshiro(5)
+        @test_throws ArgumentError QuasiMonteCarlo.scramble_generators(sobol, bad_d, MatousekScramble(base = 2, pad = 8, rng = rng))
+        @test_throws ArgumentError QuasiMonteCarlo.sample(4, bad_d, DigitalNetSample(sobol; R = DigitalShift(base = 2, pad = 8, rng = rng)))
+        @test_throws ArgumentError QuasiMonteCarlo.sample(4, bad_d, DigitalNetSample(sobol))
+        @test rand(rng) == rand(Xoshiro(5))
+    end
 end
 
 @testset "$Scramble held as scrambled generating matrices and shifts samples the same points" for Scramble in (MatousekScramble, DigitalShift)

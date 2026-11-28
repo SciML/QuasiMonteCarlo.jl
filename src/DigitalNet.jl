@@ -18,10 +18,13 @@ coordinate is the midpoint of the cell of its leading digits, so it lies strictl
 `(0, 1)`. The cell keeps the `pad` digits of a scramble, or else as many digits as `T`
 holds exactly, minus one. An unsigned `T` returns the digits themselves: each coordinate is a left-aligned word
 holding its leading `8 * sizeof(T)` binary digits. `R` may be `NoRand`,
-[`MatousekScramble`](@ref) or [`DigitalShift`](@ref), which are applied to the generating
-matrices (`L C`, then a digit shift XORed into every point, `scramble_generators`)
-rather than to the sampled points: the same points as `randomize` gives, from `O(pad²)`
-work per column rather than per point, keeping `pad` digits.
+[`OwenScramble`](@ref), [`MatousekScramble`](@ref) or [`DigitalShift`](@ref), each with
+`base = 2` and `pad` no larger than the bits of a generating-matrix word. The scrambles
+keep `pad` digits and give the cells that `randomize` gives. `MatousekScramble` and
+`DigitalShift` are applied to the generating matrices (`L C`, then a digit shift XORed
+into every point, `scramble_generators`), from `O(pad²)` work per column rather than per
+point. `OwenScramble` is applied to the digits of the points. Floats from other
+randomizations are `randomize` of the unscrambled floats, and digit words reject them.
 
 A `shift` (one left-aligned word per dimension, `R = NoRand()`) is XORed into every point
 of the net instead. Give it with the `pad` of its scramble, which sets the float cells.
@@ -123,6 +126,9 @@ function DigitalNetSample(file::Union{AbstractString, IO}; R::RandomizationMetho
     return DigitalNetSample(columns .<< (64 - r), R, nothing, nothing)
 end
 
+"""The scrambles that `DigitalNetSample` applies to the digit words of its points."""
+const DigitScramble = Union{OwenScramble, DigitalMatrixScramble}
+
 function sample(n::Integer, d::Integer, S::DigitalNetSample, T::Type = Float64)
     if !isnothing(S.shift)
         return _digits2unif.(T, _shifted_net_digits(n, d, S), S.pad)
@@ -131,10 +137,21 @@ function sample(n::Integer, d::Integer, S::DigitalNetSample, T::Type = Float64)
 end
 
 function _sample_net(n::Integer, d::Integer, C::AbstractMatrix{<:Unsigned}, R::RandomizationMethod, ::Type{T}) where {T}
+    _check_net_scramble(R, eltype(C))
     return randomize(_digits2unif.(T, _digital_net_digits(n, d, C)), R)
 end
 
-function _sample_net(n::Integer, d::Integer, C::AbstractMatrix{<:Unsigned}, R::DigitalMatrixScramble, ::Type{T}) where {T}
+"""
+    _check_net_scramble(R::RandomizationMethod, U)
+
+Throw an `ArgumentError` unless `R` applies to a base-2 digital net of `U` words: a
+scramble must be in base 2, and a `DigitScramble` must fit its `pad` digits in a `U`.
+"""
+_check_net_scramble(::RandomizationMethod, ::Type{<:Unsigned}) = nothing
+_check_net_scramble(R::ScrambleMethod, ::Type{<:Unsigned}) = check_base_two(R)
+_check_net_scramble(R::DigitScramble, ::Type{U}) where {U <: Unsigned} = check_word_scramble(R, U)
+
+function _sample_net(n::Integer, d::Integer, C::AbstractMatrix{<:Unsigned}, R::DigitScramble, ::Type{T}) where {T}
     return _digits2unif.(T, _scrambled_net_digits(n, d, C, R), Int(R.pad))
 end
 
@@ -142,18 +159,13 @@ function sample(n::Integer, d::Integer, S::DigitalNetSample, ::Type{T}) where {T
     if !isnothing(S.shift)
         return _leading_digits.(T, _shifted_net_digits(n, d, S))
     end
-    if !(S.R isa Union{NoRand, DigitalMatrixScramble})
-        throw(ArgumentError("digit words support NoRand, MatousekScramble and DigitalShift, not $(typeof(S.R))"))
+    if S.R isa NoRand
+        return _leading_digits.(T, _digital_net_digits(n, d, S.generating_matrices))
     end
-    return _sample_words(n, d, S.generating_matrices, S.R, T)
-end
-
-function _sample_words(n::Integer, d::Integer, C::AbstractMatrix{<:Unsigned}, R::RandomizationMethod, ::Type{T}) where {T}
-    return randomize(_leading_digits.(T, _digital_net_digits(n, d, C)), R)
-end
-
-function _sample_words(n::Integer, d::Integer, C::AbstractMatrix{<:Unsigned}, R::DigitalMatrixScramble, ::Type{T}) where {T}
-    return _leading_digits.(T, _scrambled_net_digits(n, d, C, R))
+    if !(S.R isa DigitScramble)
+        throw(ArgumentError("digit words support NoRand, OwenScramble, MatousekScramble and DigitalShift, not $(typeof(S.R))"))
+    end
+    return _leading_digits.(T, _scrambled_net_digits(n, d, S.generating_matrices, S.R))
 end
 
 """
@@ -182,6 +194,8 @@ function _digital_net_digits(
     ) where {U <: Unsigned}
     _check_net_size(n, d, C)
     digits = zeros(U, d, n)
+    # An unsigned `n - 1` wraps around for `n = 0`.
+    iszero(n) && return digits
     @views for i in 0:(n - 1)
         # `i & (i - 1)` clears the lowest set bit of `i`, so that point precedes point `i`.
         if iszero(i)
@@ -197,7 +211,7 @@ function _check_net_size(n::Integer, d::Integer, C::AbstractMatrix{<:Unsigned})
     if n < 0
         throw(ArgumentError("number of samples must be non-negative"))
     end
-    if d > size(C, 1)
+    if !(0 <= d <= size(C, 1))
         throw(ArgumentError("requested $d dimensions, but the digital net has $(size(C, 1)) generating matrices"))
     end
     if n > exp2(size(C, 2))
@@ -224,6 +238,27 @@ function _scrambled_net_digits(
     _check_net_size(n, d, C)
     scrambled, shifts = scramble_generators(C, d, R)
     return _digital_net_digits(n, d, scrambled, shifts)
+end
+
+"""
+    _scrambled_net_digits(n, d, C::AbstractMatrix{U}, R::OwenScramble)
+
+The first `n` points of the digital net with generating matrices `C` in its leading `d`
+dimensions, with the leading `R.pad` binary digits of each word scrambled by `R` as
+`randomize` scrambles the digits of a point, and the digits after them cleared.
+"""
+function _scrambled_net_digits(
+        n::Integer, d::Integer, C::AbstractMatrix{U}, R::OwenScramble
+    ) where {U <: Unsigned}
+    check_word_scramble(R, U)
+    words = _digital_net_digits(n, d, C)
+    iszero(n) && return words
+    width = 8 * sizeof(U)
+    # `bits[:, i, s]` holds the digits of point `i` in dimension `s`, as `randomize!` lays them out.
+    bits = [typeof(R.base)((word >> (width - k)) & one(U)) for k in 1:R.pad, word in permutedims(words)]
+    random_bits = similar(bits)
+    randomize_bits!(random_bits, bits, which_permutation(bits, R.base), R)
+    return U[digits_to_word(U, @view random_bits[:, i, s]) for s in axes(bits, 3), i in axes(bits, 2)]
 end
 
 """
