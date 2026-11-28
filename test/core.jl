@@ -229,6 +229,18 @@ end
     end
 end
 
+@testset "A $Scramble sample in Float16 keeps every first-digit cell of base 1031" for Scramble in (OwenScramble, MatousekScramble, DigitalShift)
+    # Float16 holds only 986 distinct values of i/1031, so unscrambled Float16 points lose 45 cells.
+    base = n = 1031
+    sampler = VanDerCorputSample(; base, R = Scramble(; base, pad = 2, rng = Xoshiro(1)))
+    points = QuasiMonteCarlo.sample(n, 1, sampler, Float16)
+    @test points isa Vector{Float16}
+    @test sort(floor.(Int, n .* points)) == 0:(n - 1)
+    for matrices in (collect(DesignMatrix(n, 1, sampler, 2, Float16)), QuasiMonteCarlo.generate_design_matrices(n, 1, sampler, 2, Float16))
+        @test all(matrix isa Matrix{Float16} && sort(floor.(Int, n .* vec(matrix))) == 0:(n - 1) for matrix in matrices)
+    end
+end
+
 @testset "SobolSample" begin
     lb = [0.0, 0.0, 0.0]
     ub = [1.0, 1.0, 1.0]

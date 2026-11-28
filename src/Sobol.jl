@@ -28,20 +28,18 @@ function sample(n::Integer, d::Integer, S::SobolSample, T = Float64)
         throw(ArgumentError("number of samples must be non-negative"))
     end
 
-    seq = Matrix{T}(undef, d, n)
-    if n == 0
-        return seq
-    end
+    n == 0 && return Matrix{T}(undef, d, 0)
+    seq = Matrix{unscrambled_type(T, S.R)}(undef, d, n)
 
     # Use function barrier since `Sobol.SobolSeq(d)` can't be inferred
-    return _sample!(seq, Sobol.SobolSeq(d), S.R)
+    return _sample!(seq, Sobol.SobolSeq(d), S.R, T)
 end
 
-function _sample!(seq::AbstractMatrix, s::Sobol.SobolSeq, R::RandomizationMethod)
+function _sample!(seq::AbstractMatrix, s::Sobol.SobolSeq, R::RandomizationMethod, ::Type{T}) where {T}
     n = size(seq, 2)
     skip(s, n)
     for x in eachcol(seq)
         Sobol.next!(s, x)
     end
-    return randomize(seq, R)
+    return randomize_as(T, seq, R)
 end

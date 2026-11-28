@@ -39,8 +39,12 @@ The scramble methods implementer are
 """
 abstract type ScrambleMethod <: RandomizationMethod end
 
-function randomize(x, R::ScrambleMethod)
-    random_x = permutedims(copy(x))
+randomize(x, R::ScrambleMethod) = randomize_as(eltype(x), x, R)
+
+unscrambled_type(::Type{T}, R::ScrambleMethod) where {T} = promote_type(T, Float64)
+
+function randomize_as(::Type{T}, x::AbstractMatrix{<:Real}, R::ScrambleMethod) where {T <: Real}
+    random_x = Matrix{T}(undef, reverse(size(x)))
     randomize!(random_x, permutedims(x), R)
     return permutedims(random_x)
 end
@@ -71,7 +75,7 @@ end
 
 function randomize!(
         random_points::AbstractMatrix{T},
-        points::AbstractMatrix{T}, R::OwenScramble
+        points::AbstractMatrix{<:Real}, R::OwenScramble
     ) where {T <: Real}
     @assert size(points) == size(random_points)
     b = R.base
@@ -173,7 +177,7 @@ end
 
 function randomize!(
         random_points::AbstractMatrix{T},
-        points::AbstractMatrix{T}, R::ScrambleMethod
+        points::AbstractMatrix{<:Real}, R::ScrambleMethod
     ) where {T <: Real}
     @assert size(points) == size(random_points)
     b = R.base

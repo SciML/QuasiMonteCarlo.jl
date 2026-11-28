@@ -42,7 +42,8 @@ function sample(n::Integer, d::Integer, S::VanDerCorputSample, T::Type = Float64
     n_digits = ceil(Int, log_n)
     λ = n ÷ (base^t)
     # Randomize the points as one coordinate of n points, then return them as a vector.
-    return vec(randomize(reshape(_vdc(promote(λ, n_digits, base)..., T; n), 1, n), S.R))
+    points = _vdc(promote(λ, n_digits, base)..., unscrambled_type(T, S.R); n)
+    return vec(randomize_as(T, reshape(points, 1, n), S.R))
 end
 
 """
