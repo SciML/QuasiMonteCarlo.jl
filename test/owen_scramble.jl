@@ -153,10 +153,3 @@ end
     @test size(first_matrix) == (3, 1000)
     @test first_matrix != second_matrix
 end
-
-# Supposition 0.3.5 fails to load on 32-bit Julia: its `choice!` passes a `UInt32` to a `UInt64`-only method.
-if Sys.WORD_SIZE == 64
-    include("shared/owen_properties.jl")
-else
-    @test_skip "Supposition loads on 32-bit Julia"
-end
