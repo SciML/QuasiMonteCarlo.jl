@@ -246,9 +246,8 @@ end
 
 The first `n` points of the digital net with generating matrices `C` in its leading `d`
 dimensions, with the leading `R.pad` binary digits of each word scrambled by `R`, and the
-digits after them cleared. The first `m = min(pad, ⌈log₂ n⌉)` digits (at least one) get
-nested permutations and the digits after them i.i.d. uniform digits, as `randomize` does
-when `n` is a power of 2, from the same draws.
+digits after them cleared. The digits get the hashed nested permutations of `randomize`,
+from the same seed.
 """
 function _scrambled_net_digits(
         n::Integer, d::Integer, C::AbstractMatrix{U}, R::OwenScramble
@@ -260,9 +259,7 @@ function _scrambled_net_digits(
     # `bits[:, i, s]` holds the digits of point `i` in dimension `s`, as `randomize!` lays them out.
     bits = [typeof(R.base)((word >> (width - k)) & one(U)) for k in 1:R.pad, word in permutedims(words)]
     random_bits = similar(bits)
-    # `ndigits(n - 1; base = 2)` is ⌈log₂ n⌉ for `n ≥ 2`, and 1 for one point.
-    m = min(Int(R.pad), ndigits(n - 1; base = 2))
-    randomize_bits!(random_bits, bits, which_permutation(bits, R.base, m), R)
+    randomize_bits!(random_bits, bits, R)
     return U[digits_to_word(U, @view random_bits[:, i, s]) for s in axes(bits, 3), i in axes(bits, 2)]
 end
 
