@@ -23,6 +23,7 @@ Base.@kwdef @concrete struct HaltonSample <: DeterministicSamplingAlgorithm
 end
 
 @views function sample(n::I, d::I, S::HaltonSample, T::Type = Float64) where {I <: Integer}
+    _check_sequence(n)
     bases = nextprimes(one(n), d)
     n_digits = I.(_index_digits.(n, bases))
     λ = n .÷ bases .^ n_digits

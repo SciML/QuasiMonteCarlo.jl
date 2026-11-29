@@ -229,6 +229,22 @@ end
     end
 end
 
+@testset "Every sampler rejects fewer than one point with a DomainError" begin
+    samplers = (
+        SobolSample(), HaltonSample(), FaureSample(), LatticeRuleSample(), GridSample(), RandomSample(),
+        LatinHypercubeSample(), KroneckerSample(), GoldenSample(), QuasiMonteCarlo.RandomizedHaltonSample(),
+    )
+    for n in (0, -1)
+        error = DomainError(n, QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE)
+        for sampler in samplers
+            @test_throws error QuasiMonteCarlo.sample(n, 2, sampler)
+            @test_throws error QuasiMonteCarlo.sample(n, [0.0, 0.0], [1.0, 1.0], sampler)
+        end
+        @test_throws error QuasiMonteCarlo.sample(n, 1, VanDerCorputSample(base = 2))
+        @test_throws error DesignMatrix(n, 2, SobolSample(R = Shift()), 1)
+    end
+end
+
 @testset "SobolSample" begin
     lb = [0.0, 0.0, 0.0]
     ub = [1.0, 1.0, 1.0]
@@ -267,12 +283,7 @@ end
     @test length(one_point) == 3 && allequal(one_point) && 0 < first(one_point) < 1
     # Float `ceil(log(5, 125))` is 4. The first Faure point is its offset, which one more digit divides by the base.
     @test QuasiMonteCarlo.sample(125, 5, FaureSample())[:, 1] ≈ QuasiMonteCarlo.sample(25, 5, FaureSample())[:, 1] ./ 5
-    # Zero points have no index to count, so every sampler rejects them.
-    @test_throws ArgumentError QuasiMonteCarlo.sample(0, 2, HaltonSample())
-    @test_throws ArgumentError QuasiMonteCarlo.sample(0, 2, FaureSample())
-    @test_throws ArgumentError QuasiMonteCarlo.sample(0, 1, VanDerCorputSample(base = 2))
     @test_throws ArgumentError QuasiMonteCarlo.sample(4, 2, VanDerCorputSample(base = 2))
-    @test_throws ArgumentError QuasiMonteCarlo.sample(0, 2, LatinHypercubeSample())
     @test_throws ArgumentError QuasiMonteCarlo.sample(4, [0.0, 1.0], [1.0, 0.5], HaltonSample())
     @test_throws DimensionMismatch QuasiMonteCarlo.sample(4, [0.0], [1.0, 1.0], HaltonSample())
     @test_throws DimensionMismatch QuasiMonteCarlo.sample(4, 3, KroneckerSample([0.5, 0.25], NoRand()))
@@ -452,7 +463,7 @@ end
         @test size(B) == (d, n)
     end
     # Invalid arguments fail with the messages that `sample` gives.
-    @test_throws ArgumentError(QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, lb, ub, SobolSample(), num_mat)
+    @test_throws DomainError(0, QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, lb, ub, SobolSample(), num_mat)
     @test_throws DimensionMismatch(QuasiMonteCarlo.DIM_MISMATCH_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, lb, ub[1:2], SobolSample(), num_mat)
     @test_throws ArgumentError(QuasiMonteCarlo.UB_LB_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, ub, lb, SobolSample(), num_mat)
     # Scalar, tuple and single-pass bounds give the matrices of the equal vector bounds.

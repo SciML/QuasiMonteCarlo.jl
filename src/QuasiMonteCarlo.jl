@@ -126,8 +126,8 @@ Validate the sample count and, when supplied, the bounds of a sampling sequence.
 
 # Throws
 
-  - `ArgumentError`: Thrown when `n` is not positive, or when any lower bound
-    exceeds its corresponding upper bound.
+  - `DomainError`: Thrown when `n` is not positive.
+  - `ArgumentError`: Thrown when any lower bound exceeds its corresponding upper bound.
   - `DimensionMismatch`: Thrown when `lb` and `ub` have different lengths.
 
 # Examples
@@ -150,7 +150,7 @@ function _check_sequence(lb, ub, n::Integer)
 end
 
 function _check_sequence(n::Integer)
-    n > 0 || throw(ArgumentError(ZERO_SAMPLES_MESSAGE))
+    n > 0 || throw(DomainError(n, ZERO_SAMPLES_MESSAGE))
     return nothing
 end
 

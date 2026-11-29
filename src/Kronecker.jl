@@ -70,6 +70,7 @@ function sample(
 end
 
 function sample(n::Integer, d::Integer, k::KroneckerSample{V}) where {V <: AbstractVector}
+    _check_sequence(n)
     d == length(k.generator) || throw(DimensionMismatch("Dimensions of generator and sample must match."))
     return @. mod(k.generator * (1:n)', 1)
 end
