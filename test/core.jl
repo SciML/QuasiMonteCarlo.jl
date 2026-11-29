@@ -495,7 +495,7 @@ end
     @test QuasiMonteCarlo.cell_center(Float16, 2048, 2049) == prevfloat(Float16(1))
     @test QuasiMonteCarlo.cell_center(Float16, 0, 2^30) == nextfloat(Float16(0))
     @test QuasiMonteCarlo.cell_center(Float16, 2^29, 2^30) == Float16(0.5)
-    @test QuasiMonteCarlo.cell_center(Float32, 3 * 2^30, 2^32) == 0.75f0
+    @test QuasiMonteCarlo.cell_center(Float32, 3 * Int64(2)^30, Int64(2)^32) == 0.75f0
     # `2 cells` overflows a 32-bit integer here, and `index + 1` wraps a 32-bit word.
     @test QuasiMonteCarlo.cell_center(Float64, Int32(0), Int32(2)^30) == 2.0^-31
     @test QuasiMonteCarlo.cell_center(Float64, typemax(UInt32), Int64(2)^32) == 1 - 2.0^-33
