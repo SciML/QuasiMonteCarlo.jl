@@ -217,7 +217,6 @@ Base.@kwdef struct MatousekScramble{I <: Integer} <: ScrambleMethod
     rng::AbstractRNG = Random.TaskLocalRNG()
 end
 
-#? Weird it should be faster than nested uniform Scramble but here it is not at all.-> look for other implementation and paper
 """
     randomize_bits!(random_bits::AbstractArray{T, 3}, origin_bits::AbstractArray{T, 3}, R::ScrambleMethod) where {T <: Integer}
 
@@ -235,12 +234,130 @@ function randomize_bits!(
     for s in 1:d
         # A pad × pad matrix and shift per dimension, drawn in dimension order.
         matousek_M, matousek_C = getmatousek(R.rng, pad, R.base)
-
-        # xₖ = (∑ₗ Mₖₗ aₗ + Cₖ) mod b where xₖ is the k element in base b
-        # matousek_M (pad×pad) * origin_bits (pad×n) .+ matousek_C (pad×1)
-        @views random_bits[:, :, s] .= (matousek_M * origin_bits[:, :, s] .+ matousek_C) .% R.base
+        @views affine_digits!(random_bits[:, :, s], origin_bits[:, :, s], matousek_M, matousek_C, R.base)
     end
     return random_bits
+end
+
+"""
+    affine_digits!(random_digits, digits, M, c, base)
+
+Set each column of `random_digits` to `(M a + c) mod base`, for the matching column `a` of
+`digits`. In base 2 with at most 128 digits, the columns are packed into words
+(`packed_affine_digits!`); other inputs use the modular matrix product.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.affine_digits!(zeros(Int, 2, 1), reshape([1, 1], 2, 1), [1 0; 1 1], [0, 1], 2) == reshape([1, 1], 2, 1)
+true
+```
+"""
+function affine_digits!(
+        random_digits::AbstractMatrix{<:Integer}, digits::AbstractMatrix{<:Integer},
+        M::AbstractMatrix{<:Integer}, c::AbstractVector{<:Integer}, base::Integer
+    )
+    pad = size(digits, 1)
+    if base == 2 && pad <= 128
+        return packed_affine_digits!(random_digits, digits, digit_words(pad <= 64 ? UInt64 : UInt128, M, c)...)
+    end
+    # xₖ = (∑ₗ Mₖₗ aₗ + cₖ) mod b, for M (pad × pad) times digits (pad × n) plus c (pad × 1).
+    random_digits .= (M * digits .+ c) .% base
+    return random_digits
+end
+
+"""
+    packed_affine_digits!(random_digits, digits, masks::AbstractVector{U}, shift::U)
+
+`affine_digits!` in base 2 on left-aligned words of type `U`: each column of `digits` is
+packed into a word, multiplied by the matrix whose rows are `masks` (`multiply_digits`),
+XORed with `shift` and unpacked into `random_digits`.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.packed_affine_digits!(zeros(Int, 2, 1), reshape([1, 0], 2, 1), UInt8[0x80, 0xc0], 0x40) == reshape([1, 0], 2, 1)
+true
+```
+"""
+function packed_affine_digits!(
+        random_digits::AbstractMatrix{<:Integer}, digits::AbstractMatrix{<:Integer},
+        masks::AbstractVector{U}, shift::U
+    ) where {U <: Unsigned}
+    width = 8 * sizeof(U)
+    for (random_column, column) in zip(eachcol(random_digits), eachcol(digits))
+        word = multiply_digits(masks, digits_to_word(U, column)) ⊻ shift
+        for k in eachindex(random_column)
+            random_column[k] = (word >> (width - k)) & one(U)
+        end
+    end
+    return random_digits
+end
+
+"""
+    digit_words(U, matrix, shift)
+
+The rows of the base-2 `matrix` as left-aligned bit masks of type `U`, and `shift` as a word.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.digit_words(UInt8, [1 0; 1 1], [0, 1])
+(UInt8[0x80, 0xc0], 0x40)
+```
+"""
+function digit_words(::Type{U}, matrix::AbstractMatrix{<:Integer}, shift::AbstractVector{<:Integer}) where {U <: Unsigned}
+    return [digits_to_word(U, row) for row in eachrow(matrix)], digits_to_word(U, shift)
+end
+
+"""
+    digits_to_word(U, digits)
+
+The left-aligned word of type `U` whose leading binary digits are `digits`.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.digits_to_word(UInt8, [1, 0, 1])
+0xa0
+```
+"""
+function digits_to_word(::Type{U}, digits::AbstractVector{<:Integer}) where {U <: Unsigned}
+    word = zero(U)
+    for (position, digit) in enumerate(digits)
+        word |= U(digit) << (8 * sizeof(U) - position)
+    end
+    return word
+end
+
+"""
+    multiply_digits(masks, word)
+
+Digit `k` of the product is the parity of `masks[k] & word`: a matrix-vector product over GF(2).
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.multiply_digits(UInt8[0x80, 0xc0], 0x80)
+0xc0
+```
+"""
+function multiply_digits(masks::AbstractVector{U}, word::U) where {U <: Unsigned}
+    product = zero(U)
+    for (position, mask) in enumerate(masks)
+        product |= U(count_ones(mask & word) & 1) << (8 * sizeof(U) - position)
+    end
+    return product
 end
 
 """
@@ -377,22 +494,4 @@ function draw_digit_words(rng::AbstractRNG, R::DigitalShift, ::Type{U}) where {U
     shift = rand(rng, 0:(R.base - 1), Int(R.pad))
     identity_masks = [one(U) << (8 * sizeof(U) - digit) for digit in 1:Int(R.pad)]
     return identity_masks, digits_to_word(U, shift)
-end
-
-"""The left-aligned word of type `U` whose leading binary digits are `digits`."""
-function digits_to_word(::Type{U}, digits::AbstractVector{<:Integer}) where {U <: Unsigned}
-    word = zero(U)
-    for (position, digit) in enumerate(digits)
-        word |= U(digit) << (8 * sizeof(U) - position)
-    end
-    return word
-end
-
-"""Digit `k` of the product is the parity of `masks[k] & word`: a matrix-vector product over GF(2)."""
-function multiply_digits(masks::AbstractVector{U}, word::U) where {U <: Unsigned}
-    product = zero(U)
-    for (position, mask) in enumerate(masks)
-        product |= U(count_ones(mask & word) & 1) << (8 * sizeof(U) - position)
-    end
-    return product
 end

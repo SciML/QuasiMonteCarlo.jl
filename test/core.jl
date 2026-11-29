@@ -919,3 +919,35 @@ end
     @test_throws ArgumentError("pad = 33 digits do not fit in a 32-bit word") DigitalNetSample(sobol; shift = zeros(UInt32, d), pad = 33)
     @test_throws ArgumentError DigitalNetSample(sobol; shift = zeros(UInt32, d), pad = 0)
 end
+
+"""The digits `(M a + c) mod base` of each column `a` of `digits`, from scalar sums over the entries of `M`."""
+function affine_reference(digits, M, c, base)
+    return [mod(sum(M[k, l] * digits[l, i] for l in axes(M, 2)) + c[k], base) for k in axes(digits, 1), i in axes(digits, 2)]
+end
+
+@testset "MatousekScramble digits equal a scalar affine reference" begin
+    n, d = 50, 3
+    # Base 2 with at most 64 or at most 128 digits scrambles packed words; other inputs use the modular product.
+    for base in (2, 3), pad in (1, 5, 32, 63, 64, 65, 127, 128, 129)
+        origin = rand(Xoshiro(pad), 0:(base - 1), pad, n, d)
+        random = similar(origin)
+        QuasiMonteCarlo.randomize_bits!(random, origin, MatousekScramble(; base, pad, rng = Xoshiro(7)))
+        rng = Xoshiro(7)
+        @test random == stack(s -> affine_reference(origin[:, :, s], QuasiMonteCarlo.getmatousek(rng, pad, base)..., base), 1:d)
+    end
+end
+
+"""Bytes that a warm `randomize_bits!` call for `R` allocates on `R.pad × n` random digits in one dimension."""
+function scramble_allocations(R, n)
+    origin = rand(Xoshiro(1), 0:(R.base - 1), Int(R.pad), n, 1)
+    random = similar(origin)
+    QuasiMonteCarlo.randomize_bits!(random, origin, R)
+    return @allocated QuasiMonteCarlo.randomize_bits!(random, origin, R)
+end
+
+@testset "MatousekScramble in base 2 allocates no digit matrix product" begin
+    # The modular product of 32 digits of 4096 points allocates a 32 × 4096 matrix of `Int`.
+    @test scramble_allocations(MatousekScramble(base = 3, pad = 32, rng = Xoshiro(2)), 4096) >= 32 * 4096 * sizeof(Int)
+    # Packed words allocate only the draws: 17760 bytes measured on 64-bit Julia 1.13.
+    @test scramble_allocations(MatousekScramble(base = 2, pad = 32, rng = Xoshiro(2)), 4096) <= 2 * 17760
+end
