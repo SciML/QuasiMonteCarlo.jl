@@ -105,7 +105,8 @@ function DigitalNetSample(file::Union{AbstractString, IO}; R::RandomizationMetho
     lines = collect(eachline(file))
     values = filter(!isempty, [strip(first(split(line, '#'))) for line in lines])
     # LDData `dnet` files state the base before s, k and r; LatNet's `-O net` omits it.
-    header = 3 + (!isempty(lines) && startswith(first(lines), r"#\s*dnet"))
+    nonblank = Iterators.filter(line -> !isempty(strip(line)), lines)
+    header = 3 + (!isempty(nonblank) && startswith(strip(first(nonblank)), r"#\s*dnet"))
     if header == 4 && parse(Int, first(values)) != 2
         throw(ArgumentError("only base-2 digital nets are supported, but the file has base $(first(values))"))
     end
@@ -184,14 +185,19 @@ function _shifted_net_digits(n::Integer, d::Integer, S::DigitalNetSample)
 end
 
 """
-    _digital_net_digits(n, d, C)
+    _digital_net_digits(n, d, C, shifts = zeros(eltype(C), d))
 
 The first `n` points of the digital net with generating matrices `C` in its leading `d`
-dimensions, as left-aligned words of `eltype(C)`: a `d × n` matrix.
+dimensions, each XORed with `shifts`, as left-aligned words of `eltype(C)`: a `d × n` matrix.
 """
+function _digital_net_digits(n::Integer, d::Integer, C::AbstractMatrix{U}) where {U <: Unsigned}
+    # Check `d` before `zeros(U, d)` allocates.
+    _check_net_size(n, d, C)
+    return _digital_net_digits(n, d, C, zeros(U, d))
+end
+
 function _digital_net_digits(
-        n::Integer, d::Integer, C::AbstractMatrix{U},
-        shifts::AbstractVector{U} = zeros(U, d)
+        n::Integer, d::Integer, C::AbstractMatrix{U}, shifts::AbstractVector{U}
     ) where {U <: Unsigned}
     _check_net_size(n, d, C)
     digits = zeros(U, d, n)

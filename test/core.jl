@@ -311,6 +311,10 @@ end
     # LDData's `dnet` format adds the base to the same layout.
     dnet = "# dnet\n2    # base b = 2\n" * latnet
     @test QuasiMonteCarlo.sample(32, 3, DigitalNetSample(IOBuffer(dnet))) == net[1:3, 1:32]
+    # Blank lines before the `# dnet` header keep the base out of the dimension count.
+    @test size(DigitalNetSample(IOBuffer("\n  \n# dnet\n2\n1\n1\n1\n1\n")).generating_matrices) == (1, 1)
+    # The dimension check runs before an allocation of `d` words.
+    @test_throws ArgumentError QuasiMonteCarlo.sample(1, 10^15, DigitalNetSample(zeros(UInt64, 1, 1)))
     @test_throws ArgumentError DigitalNetSample(IOBuffer(replace(dnet, "\n2 " => "\n3 ")))
     # A column holds at most r binary digits, and r is 1 to 64.
     @test DigitalNetSample(IOBuffer("1\n1\n2\n3\n")).generating_matrices == fill(0xc000000000000000, 1, 1)
