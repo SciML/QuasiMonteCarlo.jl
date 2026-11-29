@@ -24,14 +24,8 @@ Base.@kwdef @concrete struct SobolSample <: DeterministicSamplingAlgorithm
 end
 
 function sample(n::Integer, d::Integer, S::SobolSample, T = Float64)
-    if n < 0
-        throw(ArgumentError("number of samples must be non-negative"))
-    end
-
+    _check_sequence(n)
     seq = Matrix{T}(undef, d, n)
-    if n == 0
-        return seq
-    end
 
     # Use function barrier since `Sobol.SobolSeq(d)` can't be inferred
     return _sample!(seq, Sobol.SobolSeq(d), S.R)

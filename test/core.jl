@@ -207,6 +207,47 @@ end
     end
 end
 
+@testset "Van der Corput Sequence with a randomization" begin
+    base, n = 3, 27
+    plain = QuasiMonteCarlo.sample(n, 1, VanDerCorputSample(; base))
+    randomizations = (
+        Shift(rng = Xoshiro(1)), DigitalShift(; base, rng = Xoshiro(1)),
+        OwenScramble(; base, rng = Xoshiro(1)), MatousekScramble(; base, rng = Xoshiro(1)),
+    )
+    for R in randomizations
+        s = QuasiMonteCarlo.sample(n, 1, VanDerCorputSample(; base, R))
+        @test s isa Vector{Float64} && length(s) == n
+        # One randomization for all points keeps one point in each cell of width 1/n.
+        @test sort(floor.(Int, n .* s)) == 0:(n - 1)
+        @test s != plain
+        # The iterators give 1 × n matrices with the same property.
+        sampler = VanDerCorputSample(; base, R)
+        for matrices in (collect(DesignMatrix(n, 1, sampler, 2)), QuasiMonteCarlo.generate_design_matrices(n, 1, sampler, 2))
+            @test all(size(matrix) == (1, n) && sort(floor.(Int, n .* vec(matrix))) == 0:(n - 1) for matrix in matrices)
+            @test allunique(matrices)
+        end
+    end
+end
+
+@testset "Every sampler rejects fewer than one point with a DomainError" begin
+    samplers = (
+        SobolSample(), HaltonSample(), FaureSample(), LatticeRuleSample(), GridSample(), RandomSample(),
+        LatinHypercubeSample(), KroneckerSample(), GoldenSample(), QuasiMonteCarlo.RandomizedHaltonSample(),
+    )
+    for n in (0, -1)
+        error = DomainError(n, QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE)
+        for sampler in samplers
+            @test_throws error QuasiMonteCarlo.sample(n, 2, sampler)
+            @test_throws error QuasiMonteCarlo.sample(n, [0.0, 0.0], [1.0, 1.0], sampler)
+        end
+        @test_throws error QuasiMonteCarlo.sample(n, 1, VanDerCorputSample(base = 2))
+        @test_throws error DesignMatrix(n, 2, SobolSample(R = Shift()), 1)
+        for sampler in (RandomSample(), SobolSample(R = Shift()), SobolSample())
+            @test_throws error QuasiMonteCarlo.generate_design_matrices(n, 2, sampler, 0)
+        end
+    end
+end
+
 @testset "SobolSample" begin
     lb = [0.0, 0.0, 0.0]
     ub = [1.0, 1.0, 1.0]
@@ -245,12 +286,7 @@ end
     @test length(one_point) == 3 && allequal(one_point) && 0 < first(one_point) < 1
     # Float `ceil(log(5, 125))` is 4. The first Faure point is its offset, which one more digit divides by the base.
     @test QuasiMonteCarlo.sample(125, 5, FaureSample())[:, 1] ≈ QuasiMonteCarlo.sample(25, 5, FaureSample())[:, 1] ./ 5
-    # Zero points have no index to count, so every sampler rejects them.
-    @test_throws ArgumentError QuasiMonteCarlo.sample(0, 2, HaltonSample())
-    @test_throws ArgumentError QuasiMonteCarlo.sample(0, 2, FaureSample())
-    @test_throws ArgumentError QuasiMonteCarlo.sample(0, 1, VanDerCorputSample(base = 2))
     @test_throws ArgumentError QuasiMonteCarlo.sample(4, 2, VanDerCorputSample(base = 2))
-    @test_throws ArgumentError QuasiMonteCarlo.sample(0, 2, LatinHypercubeSample())
     @test_throws ArgumentError QuasiMonteCarlo.sample(4, [0.0, 1.0], [1.0, 0.5], HaltonSample())
     @test_throws DimensionMismatch QuasiMonteCarlo.sample(4, [0.0], [1.0, 1.0], HaltonSample())
     @test_throws DimensionMismatch QuasiMonteCarlo.sample(4, 3, KroneckerSample([0.5, 0.25], NoRand()))
@@ -472,9 +508,18 @@ end
         @test size(B) == (d, n)
     end
     # Invalid arguments fail with the messages that `sample` gives.
-    @test_throws ArgumentError(QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, lb, ub, SobolSample(), num_mat)
+    @test_throws DomainError(0, QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, lb, ub, SobolSample(), num_mat)
     @test_throws DimensionMismatch(QuasiMonteCarlo.DIM_MISMATCH_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, lb, ub[1:2], SobolSample(), num_mat)
     @test_throws ArgumentError(QuasiMonteCarlo.UB_LB_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, ub, lb, SobolSample(), num_mat)
+    # Scalar, tuple and single-pass bounds give the matrices of the equal vector bounds.
+    for (lower, upper) in (([-2.0], [2.0]), ([-2.0, 0.0], [2.0, 4.0]))
+        expected = QuasiMonteCarlo.generate_design_matrices(3, lower, upper, RandomSample(rng = Xoshiro(208)), 2)
+        @test all(size(matrix) == (length(lower), 3) for matrix in expected) && length(expected) == 2
+        @test QuasiMonteCarlo.generate_design_matrices(3, Iterators.Stateful(lower), Iterators.Stateful(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+        @test QuasiMonteCarlo.generate_design_matrices(3, lower, Iterators.Stateful(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+        @test QuasiMonteCarlo.generate_design_matrices(3, Tuple(lower), Tuple(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+    end
+    @test QuasiMonteCarlo.generate_design_matrices(3, -2.0, 2.0, RandomSample(rng = Xoshiro(208)), 2) == QuasiMonteCarlo.generate_design_matrices(3, [-2.0], [2.0], RandomSample(rng = Xoshiro(208)), 2)
 end
 
 @testset "iterators" begin
