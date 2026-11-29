@@ -291,7 +291,8 @@ function generate_design_matrices(
         n, lb, ub, sampler,
         num_mats = 2
     )
-    # Validation and scaling each read the bounds, so a single-pass iterator is read into an array first.
+    # Check the count before reading the bounds, which may be long or single-pass iterators.
+    _check_sequence(n)
     lb, ub = collect(lb), collect(ub)
     _check_sequence(lb, ub, n)
 
