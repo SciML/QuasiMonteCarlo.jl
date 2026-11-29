@@ -271,8 +271,8 @@ end
     @test QuasiMonteCarlo.sample(n, d, SobolSample()) .* 2.0^32 ==
         words[:, [(k ⊻ (k >> 1)) + 1 for k in n:(2n - 1)]]
     # A float is the midpoint of the finest cell Float64 holds around its digits, so none is 0 or 1.
-    @test net == words ./ 2.0^32 .+ 2.0^-53
-    @test net[:, 1] == fill(2.0^-53, d)
+    @test net == words ./ 2.0^32 .+ 2.0^-54
+    @test net[:, 1] == fill(2.0^-54, d)
     @test all(0 .< QuasiMonteCarlo.sample(2n, d, DigitalNetSample(sobol), Float32) .< 1)
 
     function stratified(points)
@@ -288,12 +288,12 @@ end
 
     # Float32 keeps only the bits it can hold, so an all-ones coordinate stays below 1.
     @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(typemax(UInt64), 1, 1)), Float32) ==
-        [2.0f0^-24 prevfloat(1.0f0)]
+        [2.0f0^-25 prevfloat(1.0f0)]
     @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(typemax(UInt64), 1, 1))) ==
-        [2.0^-53 prevfloat(1.0)]
+        [2.0^-54 prevfloat(1.0)]
     # `Int128` keeps `2^53` from wrapping to 0 where `Int` is `Int32`.
     @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(typemax(UInt64), 1, 1)), Rational{Int128}) ==
-        [1 // Int128(2)^53 (Int128(2)^53 - 1) // Int128(2)^53]
+        [1 // Int128(2)^54 (Int128(2)^53 - 1) // Int128(2)^53]
 
     # LatNet Builder `-O net` output for the Joe-Kuo nets, cut to 3 dimensions and 5 columns.
     latnet = """
@@ -313,6 +313,12 @@ end
     @test QuasiMonteCarlo.sample(32, 3, DigitalNetSample(IOBuffer(dnet))) == net[1:3, 1:32]
     # Blank lines before the `# dnet` header keep the base out of the dimension count.
     @test size(DigitalNetSample(IOBuffer("\n  \n# dnet\n2\n1\n1\n1\n1\n")).generating_matrices) == (1, 1)
+    # Points that first differ at digit 53 stay distinct in Float64, as `bits2unif` keeps them.
+    pair = QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(0x0000000000000800, 1, 1); R = DigitalShift(base = 2, pad = 53)))
+    @test pair[1, 1] != pair[1, 2]
+    for word in (0x0000000000000800, 0xfffffffffffff800, typemax(UInt64), zero(UInt64)), T in (Float16, Float32, Float64, BigFloat), pad in (1, 11, 24, 53, 64)
+        @test QuasiMonteCarlo._digits2unif(T, word, pad) == QuasiMonteCarlo.bits2unif(T, reverse(digits(word; base = 2, pad = 64))[1:pad], 2)
+    end
     # The dimension check runs before an allocation of `d` words.
     @test_throws ArgumentError QuasiMonteCarlo.sample(1, 10^15, DigitalNetSample(zeros(UInt64, 1, 1)))
     @test_throws ArgumentError DigitalNetSample(IOBuffer(replace(dnet, "\n2 " => "\n3 ")))

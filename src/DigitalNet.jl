@@ -62,7 +62,7 @@ julia> round.(points; digits = 6)
  0.0  0.5  0.25  0.75
  0.0  0.5  0.75  0.25
 
-julia> minimum(points) == 2.0^-53
+julia> minimum(points) == 2.0^-54
 true
 
 julia> sample(4, 2, DigitalNetSample(generating_matrices), UInt32)
@@ -283,11 +283,11 @@ function _leading_digits(::Type{T}, x::U) where {T <: Unsigned, U <: Unsigned}
 end
 
 """
-    _digits2unif(T, x::Unsigned, digits = precision(T) - 1)
+    _digits2unif(T, x::Unsigned, digits = precision(T))
 
-The midpoint of the cell of the leading `digits` binary digits of the left-aligned word
-`x`, as in `bits2unif`. A float `T` keeps at most `precision(T) - 1` digits, so the midpoint
-is exact and lies strictly inside `(0, 1)`; other types use `Float64`.
+The `T` value nearest the midpoint of the cell of the leading `digits` binary digits of the
+left-aligned word `x` and the zeros after it, as `bits2unif` rounds it. A float `T` keeps at most `precision(T)`
+digits, so the value lies inside its cell and strictly inside `(0, 1)`; other types use `Float64`.
 
 ```jldoctest
 julia> using QuasiMonteCarlo
@@ -296,9 +296,12 @@ julia> QuasiMonteCarlo._digits2unif(Float64, 0xc0000000, 2)
 0.875
 ```
 """
-function _digits2unif(::Type{T}, x::Unsigned, digits::Integer = precision(T) - 1) where {T <: AbstractFloat}
-    kept = min(digits, precision(T) - 1)
-    dropped = max(0, 8 * sizeof(x) - kept)
-    return ldexp(T(x >> dropped), dropped - 8 * sizeof(x)) + ldexp(one(T), -(kept + 1))
+function _digits2unif(::Type{T}, x::Unsigned, digits::Integer = precision(T)) where {T <: AbstractFloat}
+    I = cell_integer(T)
+    width = 8 * sizeof(x)
+    kept = min(digits, precision(T))
+    # Digits past the end of the word are zeros.
+    index = kept <= width ? I(x >> (width - kept)) : I(x) << (kept - width)
+    return round_into_cell(T, index, I(2)^kept)
 end
-_digits2unif(::Type{T}, x::Unsigned, digits::Integer = precision(Float64) - 1) where {T} = T(_digits2unif(Float64, x, digits))
+_digits2unif(::Type{T}, x::Unsigned, digits::Integer = precision(Float64)) where {T} = T(_digits2unif(Float64, x, digits))
