@@ -27,7 +27,7 @@ ub = [1.0, 20.0]
 n = 5
 d = 2
 
-s = QuasiMonteCarlo.sample(n, lb, ub, GridSample())
+s = QuasiMonteCarlo.sample(9, lb, ub, GridSample()) # a grid holds m^d points
 s = QuasiMonteCarlo.sample(n, lb, ub, Uniform())
 s = QuasiMonteCarlo.sample(n, lb, ub, SobolSample())
 s = QuasiMonteCarlo.sample(n, lb, ub, LatinHypercubeSample())

@@ -294,6 +294,8 @@ function generate_design_matrices(
         throw(ZeroSamplesError())
     end
     @assert length(lb) == length(ub)
+    # Integer bounds give float points, as in the bounds form of `sample`.
+    lb, ub = float.(lb), float.(ub)
 
     # Generate a vector of num_mats independent "randomized" version of the QMC sequence
     out = generate_design_matrices(n, length(lb), sampler, num_mats, eltype(lb))
@@ -321,6 +323,10 @@ function generate_design_matrices(
     @warn "The `generate_design_matrices(n, d, sampler, R = NoRand(), num_mats)` method does not produces true and independent QMC matrices, see [this doc warning](https://docs.sciml.ai/QuasiMonteCarlo/stable/design_matrix/) for more context.
     Prefer using randomization methods such as `R = Shift()`, `R = MatousekScrambling()`, etc., see [documentation](https://docs.sciml.ai/QuasiMonteCarlo/stable/randomization/)"
     return [out[(j * d + 1):((j + 1) * d), :] for j in 0:(num_mats - 1)]
+end
+
+function generate_design_matrices(n, d, sampler::GridSample, R::NoRand, num_mats::Integer, T::DataType = Float64)
+    throw(ArgumentError("an unrandomized grid is one fixed point set, so its design matrices would repeat it; use GridSample(rng) to shift each copy"))
 end
 
 function generate_design_matrices(

@@ -132,22 +132,71 @@ end
 
 #ND
 @testset "GridSample" begin
-    lb = [0.0, 0.0]
-    ub = [1.0, 1.0]
-    n = 64
-    d = 4
+    # A full grid holds each cell center once, with the first axis changing fastest.
+    for (cells, d) in ((10, 1), (8, 2), (3, 3), (2, 5))
+        # Range division interpolates, so it can miss the correctly rounded center by an ulp.
+        centers = [(2cell + 1) / 2cells for cell in 0:(cells - 1)]
+        expected = [centers[digits(j; base = cells, pad = d)[axis] + 1] for axis in 1:d, j in 0:(cells^d - 1)]
+        @test QuasiMonteCarlo.sample(cells^d, d, GridSample()) == expected
+    end
+    @test QuasiMonteCarlo.sample(1, 3, GridSample()) == fill(0.5, 3, 1)
+    @test QuasiMonteCarlo.sample(true, 2, GridSample()) == fill(0.5, 2, 1)
+    # Other sizes name the nearest grids.
+    @test_throws ArgumentError("GridSample needs n = m^d points: with d = 2, use 4 or 9 points, not 5") QuasiMonteCarlo.sample(5, 2, GridSample())
+    @test_throws ArgumentError("GridSample needs n = m^d points: with d = 70, use 1 or $(big(2)^70) points, not 3") QuasiMonteCarlo.sample(3, 70, GridSample())
+    @test_throws ArgumentError QuasiMonteCarlo.sample(4, 0, GridSample())
+    # The float root misses the exact count at these sizes.
+    @test QuasiMonteCarlo.grid_cells(Int64(10)^18, 3) == 10^6
+    @test_throws ArgumentError QuasiMonteCarlo.grid_cells(Int64(10)^18 + 1, 3)
+    @test QuasiMonteCarlo.grid_cells(Int64(3)^38, 2) == 3^19
+    @test_throws ArgumentError QuasiMonteCarlo.grid_cells(Int64(3)^38 - 1, 2)
+    # Each float type gets distinct centers inside (0, 1); Rational types get them exactly.
+    for T in (Float64, Float32, Float16, BigFloat)
+        points = QuasiMonteCarlo.sample(125, 3, GridSample(), T)
+        @test eltype(points) == T && all(0 .< points .< 1)
+    end
+    @test allunique(QuasiMonteCarlo.sample(2048, 1, GridSample(), Float16))
+    @test QuasiMonteCarlo.sample(4, 1, GridSample(), Rational{Int32}) == [1 // 8 3 // 8 5 // 8 7 // 8]
+    @test_throws ArgumentError QuasiMonteCarlo.sample(4, 1, GridSample(), Int)
+    # Scaling a full grid keeps its exact mean and variance.
+    lb, ub = [-1.0, 10.0], [3.0, 12.0]
+    s = QuasiMonteCarlo.sample(64, lb, ub, GridSample())
+    @test vec(mean(s; dims = 2)) ≈ (lb .+ ub) ./ 2
+    @test vec(var(s; corrected = false, dims = 2)) ≈ (ub .- lb) .^ 2 .* (1 - 1 / 64) ./ 12
+end
 
-    Random.seed!(1776)
-    s = QuasiMonteCarlo.sample(n, lb, ub, GridSample())
-    s = sortslices(s; dims = 2)
-    differences = diff(s; dims = 2)
-    # test for grid
-    @test all(x -> all(y -> y in 0.0:(1 / n):1.0, x), eachrow(s))
-    μ = mean(s; dims = 2)
-    variance = var(s; corrected = false, dims = 2)
-    for i in eachindex(μ)
-        @test μ[i] ≈ 0.5 atol = 2 / sqrt(n)
-        @test variance[i] ≈ 1 / 12 rtol = 2 / sqrt(n)
+"""
+    circular_distance(x)
+
+Return the distance from `x` to the nearest integer, so that 1 and 0 agree on the circle.
+"""
+circular_distance(x) = abs(x - round(x))
+
+@testset "GridSample shifts the whole grid" begin
+    grid = QuasiMonteCarlo.sample(9, 2, GridSample())
+    shifted = QuasiMonteCarlo.sample(9, 2, GridSample(Xoshiro(1776)))
+    @test all(circular_distance.(shifted .- grid .- rand(Xoshiro(1776), 2)) .< 1.0e-12)
+    @test GridSample(Xoshiro(1)) isa GridSample{<:Shift}
+    @test QuasiMonteCarlo.sample(9, 2, GridSample(Shift(rng = Xoshiro(1776)))) == shifted
+    @test QuasiMonteCarlo.sample(9, 2, GridSample(R = Shift(rng = Xoshiro(1776)))) == shifted
+    # Each shifted point is uniform, so the shifted-grid mean of x1 * x2^2 estimates 1/6 without bias.
+    rng = Xoshiro(7)
+    estimates = [mean(prod, eachcol(QuasiMonteCarlo.sample(16, 2, GridSample(rng)) .^ [1, 2])) for _ in 1:4000]
+    @test abs(mean(estimates) - 1 / 6) < 4 * std(estimates) / sqrt(length(estimates))
+    # Design matrices shift each copy of the grid by its own vector.
+    for matrices in (
+            collect(DesignMatrix(9, 2, GridSample(), Shift(rng = Xoshiro(3)), 2)),
+            QuasiMonteCarlo.generate_design_matrices(9, 2, GridSample(Xoshiro(3)), 2),
+        )
+        @test length(matrices) == 2 && all(==((2, 9)) ∘ size, matrices)
+        @test all(all(circular_distance.(M .- M[:, 1] .- (grid .- grid[:, 1])) .< 1.0e-12) for M in matrices)
+        @test matrices[1] != matrices[2]
+    end
+    @test_throws ArgumentError QuasiMonteCarlo.generate_design_matrices(9, 2, GridSample(), 2)
+    # Integer bounds give float design matrices, as they give float samples.
+    for sampler in (GridSample(Xoshiro(3)), SobolSample(R = Shift(rng = Xoshiro(3))))
+        matrices = QuasiMonteCarlo.generate_design_matrices(16, [0, 0], [1, 1], sampler, 2)
+        @test all(M -> M isa Matrix{Float64} && size(M) == (2, 16), matrices)
     end
 end
 
