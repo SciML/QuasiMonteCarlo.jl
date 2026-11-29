@@ -169,7 +169,12 @@ function DesignMatrix(N, d, D::RandomSample, num_mats, T::DataType = Float64)
 end
 
 next!(DM::ScrambleDesignMat) = scramble!(DM.X, DM.random_bits, DM.bits, DM.R)
-next!(DM::ShiftDesignMat) = randomize!(DM.X, DM.R)
+"""
+    next!(DM::ShiftDesignMat)
+
+Shift the stored points again and return a copy, since `generate_design_matrices` collects the iterator.
+"""
+next!(DM::ShiftDesignMat) = copy(randomize!(DM.X, DM.R))
 next!(DM::DistributionDesignMat) = rand!(DM.D, DM.X)
 next!(DM::RandomDesignMat) = rand!(DM.X)
 
