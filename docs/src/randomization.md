@@ -95,6 +95,12 @@ OwenScramble
 Shift
 ```
 
+`FixedDigitShift(words, pad)` is a fixed digit shift of a `DigitalNetSample`. It draws nothing. `scramble_generators` returns a net with one.
+
+```@docs
+FixedDigitShift
+```
+
 ## Example
 
 Randomization of a Faure sequence with various methods.

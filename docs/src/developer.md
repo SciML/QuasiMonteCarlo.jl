@@ -18,7 +18,7 @@ QuasiMonteCarlo._check_sequence
 ## Scrambled digital nets
 
 `DigitalNetSample` scrambles a net's generating matrices once instead of
-scrambling every point; this helper exposes that step.
+scrambling every point. This helper exposes that step.
 
 ```@docs
 QuasiMonteCarlo.scramble_generators

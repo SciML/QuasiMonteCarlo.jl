@@ -169,30 +169,10 @@ end
 function DesignMatrix(
         N, d, S::DigitalNetSample, R::ScrambleMethod, num_mats::Integer, T::DataType = Float64
     )
-    return digital_net_design_matrix(N, d, S, R, num_mats, T)
-end
-
-function DesignMatrix(
-        N, d, S::DigitalNetSample, R::OwenScramble, num_mats::Integer, T::DataType = Float64
-    )
-    return digital_net_design_matrix(N, d, S, R, num_mats, T)
-end
-
-"""
-    digital_net_design_matrix(n, d, S::DigitalNetSample, R::ScrambleMethod, num_mats, T)
-
-A [`SamplerDesignMat`](@ref) of `num_mats` matrices, each `sample(n, d, S, T)` with `S`
-randomized by `R`, so each matrix scrambles the digits as direct sampling does. It checks
-the request before it returns, as `sample` does.
-"""
-function digital_net_design_matrix(
-        n, d, S::DigitalNetSample, R::ScrambleMethod, num_mats::Integer, ::Type{T}
-    ) where {T}
-    # The keyword constructor rejects a scramble together with a held shift.
-    sampler = DigitalNetSample(S.generating_matrices; R, shift = S.shift, pad = S.pad)
-    _check_net_size(n, d, sampler.generating_matrices)
-    _check_net_scramble(R, eltype(sampler.generating_matrices))
-    return SamplerDesignMat{T, typeof(sampler)}(n, d, sampler, num_mats)
+    # Each matrix is a direct sample, so it scrambles the digit words as `sample` does.
+    sampler = DigitalNetSample(S.generating_matrices, R)
+    check_net_size(N, d, sampler.generating_matrices)
+    return SamplerDesignMat{T, typeof(sampler)}(N, d, sampler, num_mats)
 end
 
 function DesignMatrix(

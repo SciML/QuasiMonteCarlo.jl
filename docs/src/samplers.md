@@ -36,6 +36,7 @@ SobolSample
 
 ```@docs
 DigitalNetSample
+read_digital_net
 VanDerCorputSample
 FaureSample
 LatticeRuleSample
