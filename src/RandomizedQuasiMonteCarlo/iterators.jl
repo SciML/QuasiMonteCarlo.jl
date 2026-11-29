@@ -303,8 +303,8 @@ bounds form maps every coordinate to its corresponding interval `[lb[i], ub[i]]`
 
 # Throws
 
-- `ArgumentError`: In the bounds form, if `n` is not positive or a lower bound
-  exceeds its corresponding upper bound.
+- `DomainError`: If `n` is not positive.
+- `ArgumentError`: In the bounds form, if a lower bound exceeds its corresponding upper bound.
 - `DimensionMismatch`: In the bounds form, if the bounds have different lengths.
 - An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid
   in the unit-box form.

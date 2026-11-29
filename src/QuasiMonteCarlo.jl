@@ -221,8 +221,8 @@ maps every coordinate from `[0, 1]` to its corresponding closed interval
 
 # Throws
 
-- `ArgumentError`: If `n` is not positive, or a lower bound exceeds its
-  corresponding upper bound.
+- `DomainError`: If `n` is not positive.
+- `ArgumentError`: If a lower bound exceeds its corresponding upper bound.
 - `DimensionMismatch`: If the bounds have different lengths.
 
 # Examples
