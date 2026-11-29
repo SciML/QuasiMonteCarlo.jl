@@ -242,6 +242,9 @@ end
         end
         @test_throws error QuasiMonteCarlo.sample(n, 1, VanDerCorputSample(base = 2))
         @test_throws error DesignMatrix(n, 2, SobolSample(R = Shift()), 1)
+        for sampler in (RandomSample(), SobolSample(R = Shift()), SobolSample())
+            @test_throws error QuasiMonteCarlo.generate_design_matrices(n, 2, sampler, 0)
+        end
     end
 end
 

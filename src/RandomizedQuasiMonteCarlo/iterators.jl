@@ -340,6 +340,7 @@ function generate_design_matrices(
         n, d, sampler::RandomSamplingAlgorithm, num_mats::Integer,
         T::DataType = Float64
     )
+    _check_sequence(n)
     return [sample(n, d, sampler, T) for j in 1:num_mats]
 end
 
@@ -373,6 +374,7 @@ This does not have any QMC garantuees.
 function generate_design_matrices(
         n, d, sampler, R::NoRand, num_mats::Integer, T::DataType = Float64
     )
+    _check_sequence(n)
     out = sample(n, num_mats * d, sampler, T)
     @warn "The `generate_design_matrices(n, d, sampler, R = NoRand(), num_mats)` method does not produces true and independent QMC matrices, see [this doc warning](https://docs.sciml.ai/QuasiMonteCarlo/stable/design_matrix/) for more context.
     Prefer using randomization methods such as `R = Shift()`, `R = MatousekScrambling()`, etc., see [documentation](https://docs.sciml.ai/QuasiMonteCarlo/stable/randomization/)"
