@@ -1023,6 +1023,11 @@ end
     @test_throws ArgumentError("pad = 33 digits do not fit in a 32-bit word") FixedDigitShift(shift, 33)
     @test_throws ArgumentError FixedDigitShift(shift, 0)
     @test_throws ArgumentError("pad = 40 digits do not fit in a 32-bit word") DigitalNetSample(sobol; R = FixedDigitShift(zeros(UInt64, d), 40))
+    # It draws nothing, so design matrices would repeat one point set.
+    held = QuasiMonteCarlo.scramble_generators(sobol, d, DigitalShift(base = 2, pad = 8))
+    @test_throws ArgumentError DesignMatrix(n, d, held, 2)
+    @test_throws ArgumentError generate_design_matrices(n, d, held, 2)
+    @test_throws ArgumentError DesignMatrix(n, d, DigitalNetSample(sobol), FixedDigitShift(shift, 8), 2)
 end
 
 """The digits `(M a + c) mod base` of each column `a` of `digits`, from scalar sums over the entries of `M`."""

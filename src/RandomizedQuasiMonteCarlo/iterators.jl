@@ -176,6 +176,12 @@ function DesignMatrix(
 end
 
 function DesignMatrix(
+        N, d, S::DeterministicSamplingAlgorithm, R::FixedDigitShift, num_mats::Integer, T::DataType = Float64
+    )
+    throw(ArgumentError("a FixedDigitShift draws nothing, so its design matrices would repeat one point set; randomize with a scramble such as DigitalShift(base = 2)"))
+end
+
+function DesignMatrix(
         N,
         d,
         S::DeterministicSamplingAlgorithm,
