@@ -45,132 +45,6 @@ function randomize(x, R::ScrambleMethod)
     return permutedims(random_x)
 end
 
-"""
-    OwenScramble(base::Integer; pad = 32, rng = Random.TaskLocalRNG()) <: ScrambleMethod
-
-Nested Uniform Scramble, also known as Owen's scramble.
-
-# Fields
-
-- `base::Integer`: Base of the digital net being scrambled.
-- `pad::Integer = 32`: Number of base-`base` digits retained for each point.
-- `rng::AbstractRNG = Random.TaskLocalRNG()`: Random-number generator used by
-  the scramble.
-
-`randomize(x, R::OwenScramble)` returns a scrambled version of `x`.
-The scramble method is Nested Uniform Scramble which was introduced in Owen (1995).
-`pad` is the number of bits used for each point. One needs `pad ≥ log(base, n)`.
-
-References: Owen, A. B. (1995). Randomly permuted (t, m, s)-nets and (t, s)-sequences. In Monte Carlo and Quasi-Monte Carlo Methods in Scientific Computing: Proceedings of a conference at the University of Nevada, Las Vegas, Nevada, USA, June 23–25, 1994 (pp. 299-317). Springer New York.
-"""
-Base.@kwdef struct OwenScramble{I <: Integer} <: ScrambleMethod
-    base::I
-    pad::I = 32
-    rng::AbstractRNG = Random.TaskLocalRNG()
-end
-
-function randomize!(
-        random_points::AbstractMatrix{T},
-        points::AbstractMatrix{T}, R::OwenScramble
-    ) where {T <: Real}
-    @assert size(points) == size(random_points)
-    b = R.base
-    unrandomized_bits = unif2bits(points, b, pad = R.pad)
-    random_bits = similar(unrandomized_bits)
-    indices = which_permutation(unrandomized_bits, b)
-    randomize_bits!(random_bits, unrandomized_bits, indices, R)
-    for i in CartesianIndices(random_points)
-        random_points[i] = bits2unif(T, @view(random_bits[:, i]), b)
-    end
-    return
-end
-
-"""
-    randomize_bits!(random_bits::AbstractArray{T, 3}, origin_bits::AbstractArray{T, 3}, R::ScrambleMethod) where {T <: Integer}
-
-In place version of a `OwenScramble` (Nested Uniform Scramble) for the "bit" array.
-This is faster to use this functions for multiple scramble of the same array (use `generate_design_matrices`).
-"""
-function randomize_bits!(
-        random_bits::AbstractArray{T, 3},
-        origin_bits::AbstractArray{T, 3},
-        indices::AbstractArray{F, 3},
-        R::OwenScramble
-    ) where {T <: Integer, F <: Integer}
-    # in place nested uniform Scramble.
-    #
-    m, n, d = size(indices)
-    b = R.base
-    rng = R.rng
-    pad = size(random_bits, 1)
-    @assert m ≥ 1 "We need m ≥ 1" # m=0 causes awkward corner case below.
-
-    for s in 1:d
-        theperms = getpermset(rng, m, b)         # Permutations to apply to bits 1:m
-        for k in 1:m                             # Here is where we want m > 0 so the loop works ok
-            @views random_bits[k, :, s] .= (
-                origin_bits[k, :, s] .+
-                    theperms[k, indices[k, :, s]]
-            ) .%
-                b   # permutation by adding a bit modulo b
-        end
-    end
-
-    # Paste in random entries for bits after m'th one
-    return if pad > m
-        # random_bits[(m + 1):pad, :, :] = rand(rng, 0:(b - 1), n * d * (pad - m))
-        rand!(rng, @view(random_bits[(m + 1):pad, :, :]), 0:(b - 1))
-    end
-end
-
-function getpermset(rng::AbstractRNG, m::Integer, b::I) where {I <: Integer}
-    # Get b^(k-1) random binary permutations for k=1 ... m
-    # m will ordinarily be m when there are n=b^m points
-    #
-    y = zeros(I, m, b^(m - 1))
-    for k in 1:m
-        nₖ = b^(k - 1)
-        y[k, 1:nₖ] = rand(rng, 0:(b - 1), nₖ)
-    end
-    return y
-end
-
-getpermset(m::Integer, b::Integer) = getpermset(Random.TaskLocalRNG(), m, b)
-
-"""
-    which_permutation(bits::AbstractArray{<:Integer,3}, b)
-
-This function is used in Nested Uniform Scramble.
-It assigns for each point (in every dimension) `m` number corresponding to its location on the slices 1, 1/b, 1/b², ..., 1/bᵐ⁻¹ of the axes [0,1[.
-This also can be used to verify some equidistribution prorepreties.
-Here we create the `indices` array `m`, and not `pad`. Indeed `(t,m,d)-net` in base `b` are scrambled up to the `1/bᵐ` component.
-Higher order components are just used i.i.d. `Uₖ ∼ 𝐔({0:b-1})` in `owen_scramble_bit!`.
-"""
-function which_permutation(bits::AbstractArray, b::I) where {I <: Integer}
-    n, d = size(bits)[2:end]
-    m = logi(b, n)
-
-    indices = zeros(I, m, n, d)
-    for j in axes(bits, 3)
-        which_permutation!(@view(indices[:, :, j]), bits[:, :, j], b)
-    end
-    return indices
-end
-
-function which_permutation!(
-        indices::AbstractMatrix{<:Integer},
-        bits::AbstractMatrix{<:Integer}, b::Integer
-    )
-    @assert size(indices)[2:end] == size(bits)[2:end] "You need size(indices) = $(size(indices)) equal size(bits) = $(size(bits))"
-    indices[1, :] .= 0 # same permutation for all observations i
-    for i in axes(indices, 2)                     # Here is where we want m > 0 so the loop works ok
-        for k in axes(indices, 1)[2:end]
-            indices[k, i] = bits2int(@view(bits[1:(k - 1), i]), b) # index of which perms to use at bit k for each i
-        end
-    end
-    return indices .+= 1 # array indexing starts at 1
-end
-
 function randomize!(
         random_points::AbstractMatrix{T},
         points::AbstractMatrix{T}, R::ScrambleMethod
@@ -232,6 +106,249 @@ function check_base(R::ScrambleMethod, base::Integer)
 end
 
 """
+    OwenScramble(; base::Integer, pad = 32, rng = Random.TaskLocalRNG()) <: ScrambleMethod
+
+Nested Uniform Scramble, also known as Owen's scramble.
+
+# Fields
+
+- `base::Integer`: Base of the digits being scrambled, in `2:typemax(UInt64)`.
+- `pad::Integer = 32`: Number of base-`base` digits scrambled in each coordinate.
+- `rng::AbstractRNG = Random.TaskLocalRNG()`: Random-number generator from which each
+  `randomize` call draws one 64-bit seed.
+
+A nested scramble gives each node of the `base`-ary digit tree a random permutation of `0:(base - 1)`.
+Digit `k` of a coordinate goes through the permutation of the node that the `k - 1` digits above it select.
+A hash of the seed, the dimension and these digits gives the permutation (Burley 2020), so no table is stored.
+The scramble of a point thus depends only on the point and the seed:
+
+  - `randomize` accepts any number of points.
+  - The first `n` points of a scrambled sequence are the scrambled first `n` points.
+    With the same seed, a longer input matrix keeps the scrambled points of its first columns.
+    A sampler can choose a different start for each sample size, so two `sample` calls can differ.
+
+Each node permutation is a random affine map `a ↦ h·a + g mod base`, with `g` uniform on `0:(base - 1)`.
+The multiplier `h` is uniform on the numbers in `1:(base - 1)` that share no factor with `base`, so the map is a bijection.
+For `base` 2 or 3, this is a uniform random permutation.
+For a larger prime `base`, each pair of distinct digits maps to a uniform pair of distinct digits, as under a uniform permutation.
+Two scrambled points thus have the same joint law as under Owen's scramble, so estimates have the same variance.
+A composite `base` keeps the nested bijection, but this pair law does not hold.
+These laws treat the node hashes as independent uniform draws.
+One 64-bit seed selects the scramble, so at most `2^64` scrambles occur, as for any 64-bit random generator.
+The cost is `O(pad)` hashes per coordinate.
+
+References: Owen, A. B. (1995). Randomly permuted (t, m, s)-nets and (t, s)-sequences. In Monte Carlo and Quasi-Monte Carlo Methods in Scientific Computing: Proceedings of a conference at the University of Nevada, Las Vegas, Nevada, USA, June 23–25, 1994 (pp. 299-317). Springer New York.
+Burley, B. (2020). Practical Hash-based Owen Scrambling. Journal of Computer Graphics Techniques, 9(4), 1-20.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo, Random
+
+julia> points = sample(8, 2, SobolSample());
+
+julia> first_three = randomize(points[:, 1:3], OwenScramble(base = 2, rng = Xoshiro(1)));
+
+julia> randomize(points, OwenScramble(base = 2, rng = Xoshiro(1)))[:, 1:3] == first_three
+true
+
+julia> OwenScramble{Int32}(base = 4, pad = 8).pad isa Int32
+true
+```
+"""
+Base.@kwdef struct OwenScramble{I <: Integer} <: ScrambleMethod
+    base::I
+    pad::I = 32
+    rng::AbstractRNG = Random.TaskLocalRNG()
+    function OwenScramble{I}(base::Integer, pad::Integer, rng::AbstractRNG) where {I <: Integer}
+        scramble = new{I}(base, pad, rng)
+        # The digit code works in `UInt64`.
+        2 <= scramble.base <= typemax(UInt64) || throw(ArgumentError("OwenScramble needs a base in 2:typemax(UInt64), got $base"))
+        return scramble
+    end
+end
+
+function OwenScramble(base::Integer, pad::Integer, rng::AbstractRNG)
+    return OwenScramble{promote_type(typeof(base), typeof(pad))}(base, pad, rng)
+end
+
+"""Odd 64-bit constant `2^64 / φ`, the SplitMix64 state increment, added before each mix."""
+const GOLDEN_GAMMA = 0x9e3779b97f4a7c15
+
+"""
+    mix64(word::Unsigned) -> UInt64
+
+Return Pelle Evensen's Moremur mix of `word + GOLDEN_GAMMA`: a bijective avalanche of 64 bits.
+Moremur has the shape of the SplitMix64 finalizer, with constants closer to a random permutation.
+
+# Examples
+
+```jldoctest
+julia> QuasiMonteCarlo.mix64(0x0)
+0xb70fb2cc55af013f
+```
+"""
+function mix64(word::Unsigned)
+    mixed = UInt64(word) + GOLDEN_GAMMA
+    mixed = (mixed ⊻ (mixed >> 27)) * 0x3c79ac492ba7b653
+    mixed = (mixed ⊻ (mixed >> 33)) * 0x1c69b3f74ac4ae35
+    return mixed ⊻ (mixed >> 27)
+end
+
+"""
+    root_node(seed::UInt64, dimension::Integer) -> UInt64
+
+Return the hash of the digit tree's root for coordinate `dimension` under `seed`.
+
+# Examples
+
+```jldoctest
+julia> QuasiMonteCarlo.root_node(UInt64(0), 1) != QuasiMonteCarlo.root_node(UInt64(0), 2)
+true
+```
+"""
+root_node(seed::UInt64, dimension::Integer) = mix64(seed ⊻ mix64(UInt64(dimension)))
+
+"""
+    child_node(node::UInt64, digit::Integer) -> UInt64
+
+Return the hash of the child that `digit` selects below `node` in the digit tree.
+Distinct digits give distinct children, as `mix64` is a bijection.
+
+# Examples
+
+```jldoctest
+julia> QuasiMonteCarlo.child_node(UInt64(0), 0) != QuasiMonteCarlo.child_node(UInt64(0), 1)
+true
+```
+"""
+child_node(node::UInt64, digit::Integer) = mix64(node + (UInt64(digit) + 1) * GOLDEN_GAMMA)
+
+"""
+    node_shift(node::UInt64, base::Integer) -> UInt64
+
+Return the shift in `0:(base - 1)` that `node` applies to its digit: the top 64 bits of `node * base`.
+
+# Examples
+
+```jldoctest
+julia> QuasiMonteCarlo.node_shift(typemax(UInt64), 3)
+0x0000000000000002
+```
+"""
+node_shift(node::UInt64, base::Integer) = (widemul(node, UInt64(base)) >> 64) % UInt64
+
+"""
+    DigitBase(base::Integer)
+
+Base of a digit scramble, with its primality computed once for all digits.
+A prime base makes every multiplier in `1:(base - 1)` a bijection, so `node_multiplier` needs no factor check.
+
+# Examples
+
+```jldoctest
+julia> (QuasiMonteCarlo.DigitBase(5).prime, QuasiMonteCarlo.DigitBase(4).prime)
+(true, false)
+```
+"""
+struct DigitBase
+    radix::UInt64
+    prime::Bool
+    function DigitBase(base::Integer)
+        radix = UInt64(base)
+        return new(radix, isprime(radix))
+    end
+end
+
+"""
+    node_multiplier(node::UInt64, base::DigitBase) -> UInt64
+
+Return the multiplier that `node` applies to its digit, uniform on the numbers in `1:(base - 1)` coprime to `base`.
+Each draw hashes `node` again, and a draw that shares a factor with `base` is rejected.
+A prime base accepts the first draw. Base 2 has only the multiplier 1 and skips the hash.
+
+# Examples
+
+```jldoctest
+julia> QuasiMonteCarlo.node_multiplier(UInt64(12345), QuasiMonteCarlo.DigitBase(2))
+0x0000000000000001
+
+julia> all(isodd(QuasiMonteCarlo.node_multiplier(UInt64(node), QuasiMonteCarlo.DigitBase(4))) for node in 1:100)
+true
+```
+"""
+@inline function node_multiplier(node::UInt64, base::DigitBase)
+    base.radix == 2 && return one(UInt64)
+    while true
+        node = mix64(node)
+        multiplier = node_shift(node, base.radix - 1) + 1
+        (base.prime || isone(gcd(multiplier, base.radix))) && return multiplier
+    end
+    return
+end
+
+"""
+    add_mod(digit::T, shift::T, base::T) where {T <: Unsigned} -> T
+
+Return `(digit + shift) mod base` without overflow, for `digit, shift < base`.
+
+# Examples
+
+```jldoctest
+julia> QuasiMonteCarlo.add_mod(typemax(UInt64) - 1, typemax(UInt64) - 1, typemax(UInt64))
+0xfffffffffffffffd
+```
+"""
+function add_mod(digit::T, shift::T, base::T) where {T <: Unsigned}
+    gap = base - digit
+    return shift >= gap ? shift - gap : digit + shift
+end
+
+"""
+    permute_digit(node::UInt64, digit::UInt64, base::DigitBase) -> UInt64
+
+Return `h·digit + g mod base`, with multiplier `h` and shift `g` from the hash `node`.
+Throw a `DomainError` if `digit` is not a base-`base` digit.
+
+# Examples
+
+```jldoctest
+julia> sort([QuasiMonteCarlo.permute_digit(UInt64(7), UInt64(digit), QuasiMonteCarlo.DigitBase(6)) for digit in 0:5]) == 0:5
+true
+```
+"""
+function permute_digit(node::UInt64, digit::UInt64, base::DigitBase)
+    radix = base.radix
+    digit < radix || throw(DomainError(digit, "a base-$radix digit must lie in 0:$(radix - 1)"))
+    multiplier = node_multiplier(node, base)
+    # Every base-2 multiplier is 1, so base 2 skips the 128-bit division.
+    scaled = isone(multiplier) ? digit : (widemul(multiplier, digit) % radix) % UInt64
+    return add_mod(scaled, node_shift(node, radix), radix)
+end
+
+function randomize_bits!(
+        random_bits::AbstractArray{T, 3},
+        origin_bits::AbstractArray{T, 3},
+        R::OwenScramble
+    ) where {T <: Integer}
+    pad, n, d = size(origin_bits)
+    seed = rand(R.rng, UInt64)
+    base = DigitBase(R.base)
+    for dimension in 1:d
+        root = root_node(seed, dimension)
+        for point in 1:n
+            node = root
+            for k in 1:pad
+                digit = origin_bits[k, point, dimension]
+                random_bits[k, point, dimension] = T(permute_digit(node, UInt64(digit), base))
+                node = child_node(node, digit)
+            end
+        end
+    end
+    return random_bits
+end
+
+"""
     MatousekScramble(base::Integer; pad = 32, rng = Random.TaskLocalRNG()) <: ScrambleMethod
 
 Linear Matrix Scramble, also known as Matousek's scramble.
@@ -261,7 +378,6 @@ Base.@kwdef struct MatousekScramble{I <: Integer} <: ScrambleMethod
     rng::AbstractRNG = Random.TaskLocalRNG()
 end
 
-#? Weird it should be faster than nested uniform Scramble but here it is not at all.-> look for other implementation and paper
 """
     randomize_bits!(random_bits::AbstractArray{T, 3}, origin_bits::AbstractArray{T, 3}, R::ScrambleMethod) where {T <: Integer}
 
@@ -279,12 +395,130 @@ function randomize_bits!(
     for s in 1:d
         # A pad × pad matrix and shift per dimension, drawn in dimension order.
         matousek_M, matousek_C = getmatousek(R.rng, pad, R.base)
-
-        # xₖ = (∑ₗ Mₖₗ aₗ + Cₖ) mod b where xₖ is the k element in base b
-        # matousek_M (pad×pad) * origin_bits (pad×n) .+ matousek_C (pad×1)
-        @views random_bits[:, :, s] .= (matousek_M * origin_bits[:, :, s] .+ matousek_C) .% R.base
+        @views affine_digits!(random_bits[:, :, s], origin_bits[:, :, s], matousek_M, matousek_C, R.base)
     end
     return random_bits
+end
+
+"""
+    affine_digits!(random_digits, digits, M, c, base)
+
+Set each column of `random_digits` to `(M a + c) mod base`, for the matching column `a` of
+`digits`. In base 2 with at most 128 digits, the columns are packed into words
+(`packed_affine_digits!`); other inputs use the modular matrix product.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.affine_digits!(zeros(Int, 2, 1), reshape([1, 1], 2, 1), [1 0; 1 1], [0, 1], 2) == reshape([1, 1], 2, 1)
+true
+```
+"""
+function affine_digits!(
+        random_digits::AbstractMatrix{<:Integer}, digits::AbstractMatrix{<:Integer},
+        M::AbstractMatrix{<:Integer}, c::AbstractVector{<:Integer}, base::Integer
+    )
+    pad = size(digits, 1)
+    if base == 2 && pad <= 128
+        return packed_affine_digits!(random_digits, digits, digit_words(pad <= 64 ? UInt64 : UInt128, M, c)...)
+    end
+    # xₖ = (∑ₗ Mₖₗ aₗ + cₖ) mod b, for M (pad × pad) times digits (pad × n) plus c (pad × 1).
+    random_digits .= (M * digits .+ c) .% base
+    return random_digits
+end
+
+"""
+    packed_affine_digits!(random_digits, digits, masks::AbstractVector{U}, shift::U)
+
+`affine_digits!` in base 2 on left-aligned words of type `U`: each column of `digits` is
+packed into a word, multiplied by the matrix whose rows are `masks` (`multiply_digits`),
+XORed with `shift` and unpacked into `random_digits`.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.packed_affine_digits!(zeros(Int, 2, 1), reshape([1, 0], 2, 1), UInt8[0x80, 0xc0], 0x40) == reshape([1, 0], 2, 1)
+true
+```
+"""
+function packed_affine_digits!(
+        random_digits::AbstractMatrix{<:Integer}, digits::AbstractMatrix{<:Integer},
+        masks::AbstractVector{U}, shift::U
+    ) where {U <: Unsigned}
+    width = 8 * sizeof(U)
+    for (random_column, column) in zip(eachcol(random_digits), eachcol(digits))
+        word = multiply_digits(masks, digits_to_word(U, column)) ⊻ shift
+        for k in eachindex(random_column)
+            random_column[k] = (word >> (width - k)) & one(U)
+        end
+    end
+    return random_digits
+end
+
+"""
+    digit_words(U, matrix, shift)
+
+The rows of the base-2 `matrix` as left-aligned bit masks of type `U`, and `shift` as a word.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.digit_words(UInt8, [1 0; 1 1], [0, 1])
+(UInt8[0x80, 0xc0], 0x40)
+```
+"""
+function digit_words(::Type{U}, matrix::AbstractMatrix{<:Integer}, shift::AbstractVector{<:Integer}) where {U <: Unsigned}
+    return [digits_to_word(U, row) for row in eachrow(matrix)], digits_to_word(U, shift)
+end
+
+"""
+    digits_to_word(U, digits)
+
+The left-aligned word of type `U` whose leading binary digits are `digits`.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.digits_to_word(UInt8, [1, 0, 1])
+0xa0
+```
+"""
+function digits_to_word(::Type{U}, digits::AbstractVector{<:Integer}) where {U <: Unsigned}
+    word = zero(U)
+    for (position, digit) in enumerate(digits)
+        word |= U(digit) << (8 * sizeof(U) - position)
+    end
+    return word
+end
+
+"""
+    multiply_digits(masks, word)
+
+Digit `k` of the product is the parity of `masks[k] & word`: a matrix-vector product over GF(2).
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.multiply_digits(UInt8[0x80, 0xc0], 0x80)
+0xc0
+```
+"""
+function multiply_digits(masks::AbstractVector{U}, word::U) where {U <: Unsigned}
+    product = zero(U)
+    for (position, mask) in enumerate(masks)
+        product |= U(count_ones(mask & word) & 1) << (8 * sizeof(U) - position)
+    end
+    return product
 end
 
 """

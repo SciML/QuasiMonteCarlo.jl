@@ -258,6 +258,21 @@ end
     end
 end
 
+@testset "radical-inverse samplers count index digits exactly" begin
+    # One point has one index digit, so it is the center of the unit interval.
+    @test QuasiMonteCarlo.sample(1, 1, VanDerCorputSample(base = 3)) == [0.5]
+    @test QuasiMonteCarlo.sample(1, 3, HaltonSample()) == fill(0.5, 3, 1)
+    # Every coordinate of the one Faure point is the same offset, strictly inside the unit interval.
+    one_point = only(eachcol(QuasiMonteCarlo.sample(1, 3, FaureSample())))
+    @test length(one_point) == 3 && allequal(one_point) && 0 < first(one_point) < 1
+    # Float `ceil(log(5, 125))` is 4. The first Faure point is its offset, which one more digit divides by the base.
+    @test QuasiMonteCarlo.sample(125, 5, FaureSample())[:, 1] ≈ QuasiMonteCarlo.sample(25, 5, FaureSample())[:, 1] ./ 5
+    # Zero points have no index to count, so every sampler rejects them.
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 2, HaltonSample())
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 2, FaureSample())
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 1, VanDerCorputSample(base = 2))
+end
+
 @testset "Faure Sample" begin
     #FaureSample()
     d = 17
@@ -506,13 +521,80 @@ end
     x = (0 // 16):(1 // 16):(15 // 16)
     bits = QuasiMonteCarlo.unif2bits(x, b)
     y = [QuasiMonteCarlo.bits2unif(s, b) for s in eachcol(bits)]
-    @test x == y
+    # the midpoint of the cell of width 2^-32 given by the 32 bits
+    @test y == x .+ 2.0^-33
 
     b = 3
     x = (0 // 27):(1 // 27):(26 // 27)
     bits = QuasiMonteCarlo.unif2bits(x, b, pad = 8)
     y = [QuasiMonteCarlo.bits2unif(Rational, s, b) for s in eachcol(bits)]
     @test x == y
+end
+
+@testset "bits2unif stays strictly inside (0, 1)" begin
+    for T in (Float16, Float32, Float64), b in (2, 3, 5, 7), pad in (4, 32, 64)
+        # all digits b - 1 summed to 1.0f0 in Float32 before
+        @test 0 < QuasiMonteCarlo.bits2unif(T, fill(b - 1, pad), b) < 1
+        @test 0 < QuasiMonteCarlo.bits2unif(T, zeros(Int, pad), b) < 1
+    end
+end
+
+@testset "bits2unif keeps every digit cell that the float type can hold" begin
+    # All 2048 cells of an 11-digit binary grid hold a Float16 value in (0, 1).
+    grid = reshape(Float16.(0:2047) ./ Float16(2048), 1, :)
+    for scramble in (DigitalShift, MatousekScramble, OwenScramble)
+        output = randomize(grid, scramble(base = 2, pad = 11, rng = MersenneTwister(197)))
+        @test output isa Matrix{Float16} && all(0 .< output .< 1)
+        @test sort(floor.(Int, 2048 .* Float64.(vec(output)))) == 0:2047
+    end
+    # One base-1031 digit is more than Float16 holds exactly, and each cell still holds a value.
+    decoded = [QuasiMonteCarlo.bits2unif(Float16, [digit], 1031) for digit in 0:1030]
+    @test all(0 .< decoded .< 1)
+    @test floor.(Int, 1031 .* Float64.(decoded)) == 0:1030
+    @test [QuasiMonteCarlo.round_into_cell(Float16, 2047, 2048), QuasiMonteCarlo.round_into_cell(Float16, 0, 2048)] == Float16[1 - 2.0^-11, 2.0^-12]
+    @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 0, 4096)
+    @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 3, 3)
+    @test_throws DomainError QuasiMonteCarlo.bits2unif(Float16, [1], 2053)
+    # The midpoint of [0.5 + 2^-53, 0.5 + 2^-52) ties to its upper edge in Float64.
+    @test QuasiMonteCarlo.bits2unif(Float64, [1; zeros(Int, 51); 1], 2) == 0.5 + 2.0^-53
+    # Digits past b^m = maxintfloat(T) are ignored, so 1024 zero bits give the 53-digit cell midpoint.
+    @test QuasiMonteCarlo.bits2unif(Float64, zeros(Int, 1024), 2) == 2.0^-54
+    @test QuasiMonteCarlo.bits2unif(Float32, [0; ones(Int, 31)], 2) == prevfloat(0.5f0)
+end
+
+@testset "bits2unif puts each point in its exact leading-digit cell" begin
+    # Float64(1/3) < 1/3, so a sum of digit weights puts 0.1000…₃ in the first third.
+    thirds = [3 * Rational{BigInt}(QuasiMonteCarlo.bits2unif(Float64, [digit; zeros(Int, 63)], 3)) for digit in 0:2]
+    @test all(0:2 .<= thirds .< 1:3)
+    rng = Xoshiro(197)
+    for T in (Float16, Float32, Float64), base in (2, 3, 5, 10, 1031), trial in 1:400
+        pad = rand(rng, 1:70)
+        bits = rand(rng, 0:(base - 1), pad)
+        # Values near a cell edge: a run of top or bottom digits after a random prefix.
+        trial % 2 == 0 && (bits[rand(rng, 1:pad):end] .= rand(rng, (0, base - 1)))
+        point = Rational{BigInt}(QuasiMonteCarlo.bits2unif(T, bits, base))
+        resolved = count(digits -> big(base)^digits <= maxintfloat(T), 1:pad)
+        index = sum(big(bits[j]) * big(base)^(resolved - j) for j in 1:resolved; init = big(0))
+        cells = big(base)^resolved
+        @test 0 < point < 1 && index <= point * cells < index + 1
+    end
+end
+
+@testset "Scrambled points stay strictly inside (0, 1)" begin
+    # with pad = m, each coordinate has one point in every cell of width b^-m, including
+    # [0, b^-m[ and [1 - b^-m, 1[
+    d = 5
+    cases = [
+        (T, sampler, b, m, R)
+            for T in (Float32, Float64)
+            for (sampler, b, m) in ((SobolSample, 2, 6), (FaureSample, 5, 3))
+            for R in (OwenScramble, MatousekScramble, DigitalShift)
+    ]
+    for (T, sampler, b, m, R) in cases
+        x = QuasiMonteCarlo.sample(b^m, d, sampler(R = R(base = b, pad = m)), T)
+        @test eltype(x) == T
+        @test all(u -> 0 < u < 1, x)
+    end
 end
 
 @testset "Randomized Quasi Monte Carlo" begin
@@ -695,4 +777,36 @@ end
         tasks = [Threads.@spawn(scrambled_words(Scramble, sobol, seed)) for seed in 1:8]
         @test fetch.(tasks) == serial
     end
+end
+
+"""The digits `(M a + c) mod base` of each column `a` of `digits`, from scalar sums over the entries of `M`."""
+function affine_reference(digits, M, c, base)
+    return [mod(sum(M[k, l] * digits[l, i] for l in axes(M, 2)) + c[k], base) for k in axes(digits, 1), i in axes(digits, 2)]
+end
+
+@testset "MatousekScramble digits equal a scalar affine reference" begin
+    n, d = 50, 3
+    # Base 2 with at most 64 or at most 128 digits scrambles packed words; other inputs use the modular product.
+    for base in (2, 3), pad in (1, 5, 32, 63, 64, 65, 127, 128, 129)
+        origin = rand(Xoshiro(pad), 0:(base - 1), pad, n, d)
+        random = similar(origin)
+        QuasiMonteCarlo.randomize_bits!(random, origin, MatousekScramble(; base, pad, rng = Xoshiro(7)))
+        rng = Xoshiro(7)
+        @test random == stack(s -> affine_reference(origin[:, :, s], QuasiMonteCarlo.getmatousek(rng, pad, base)..., base), 1:d)
+    end
+end
+
+"""Bytes that a warm `randomize_bits!` call for `R` allocates on `R.pad × n` random digits in one dimension."""
+function scramble_allocations(R, n)
+    origin = rand(Xoshiro(1), 0:(R.base - 1), Int(R.pad), n, 1)
+    random = similar(origin)
+    QuasiMonteCarlo.randomize_bits!(random, origin, R)
+    return @allocated QuasiMonteCarlo.randomize_bits!(random, origin, R)
+end
+
+@testset "MatousekScramble in base 2 allocates no digit matrix product" begin
+    # The modular product of 32 digits of 4096 points allocates a 32 × 4096 matrix of `Int`.
+    @test scramble_allocations(MatousekScramble(base = 3, pad = 32, rng = Xoshiro(2)), 4096) >= 32 * 4096 * sizeof(Int)
+    # Packed words allocate only the draws: 17760 bytes measured on 64-bit Julia 1.13.
+    @test scramble_allocations(MatousekScramble(base = 2, pad = 32, rng = Xoshiro(2)), 4096) <= 2 * 17760
 end
