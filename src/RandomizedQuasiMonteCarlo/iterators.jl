@@ -303,9 +303,11 @@ bounds form maps every coordinate to its corresponding interval `[lb[i], ub[i]]`
 
 # Throws
 
-- `AssertionError`: If the bounds have different lengths or a lower bound
-  exceeds its corresponding upper bound.
-- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid.
+- `DomainError`: If `n` is not positive.
+- `ArgumentError`: In the bounds form, if a lower bound exceeds its corresponding upper bound.
+- `DimensionMismatch`: In the bounds form, if the bounds have different lengths.
+- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid
+  in the unit-box form.
 
 # Examples
 
@@ -338,6 +340,7 @@ function generate_design_matrices(
         n, d, sampler::RandomSamplingAlgorithm, num_mats::Integer,
         T::DataType = Float64
     )
+    _check_sequence(n)
     return [sample(n, d, sampler, T) for j in 1:num_mats]
 end
 
@@ -345,10 +348,9 @@ function generate_design_matrices(
         n, lb, ub, sampler,
         num_mats = 2
     )
-    if n <= 0
-        throw(ZeroSamplesError())
-    end
-    @assert length(lb) == length(ub)
+    # Validation and scaling each read the bounds, so a single-pass iterator is read into an array first.
+    lb, ub = collect(lb), collect(ub)
+    _check_sequence(lb, ub, n)
 
     # Generate a vector of num_mats independent "randomized" version of the QMC sequence
     out = generate_design_matrices(n, length(lb), sampler, num_mats, eltype(lb))
@@ -372,6 +374,7 @@ This does not have any QMC garantuees.
 function generate_design_matrices(
         n, d, sampler, R::NoRand, num_mats::Integer, T::DataType = Float64
     )
+    _check_sequence(n)
     out = sample(n, num_mats * d, sampler, T)
     @warn "The `generate_design_matrices(n, d, sampler, R = NoRand(), num_mats)` method does not produces true and independent QMC matrices, see [this doc warning](https://docs.sciml.ai/QuasiMonteCarlo/stable/design_matrix/) for more context.
     Prefer using randomization methods such as `R = Shift()`, `R = MatousekScrambling()`, etc., see [documentation](https://docs.sciml.ai/QuasiMonteCarlo/stable/randomization/)"
