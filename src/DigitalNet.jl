@@ -14,9 +14,11 @@ the leading `m` columns do.
 
 `sample(n, d, DigitalNetSample(generating_matrices))` requires
 `d ≤ size(generating_matrices, 1)` and `n ≤ 2^size(generating_matrices, 2)`. A float
-coordinate is the midpoint of the cell of its leading digits, so it lies strictly inside
-`(0, 1)`. The cell keeps the `pad` digits of a scramble, or else as many digits as `T`
-holds exactly, minus one. An unsigned `T` returns the digits themselves: each coordinate is a left-aligned word
+coordinate is the `T` value nearest the midpoint of the cell of its leading digits, inside
+that cell, as `bits2unif` gives it. It thus lies strictly inside `(0, 1)`. The cell keeps
+the `pad` digits of a scramble, or else `precision(T)` digits (53 for `Float64`). Where
+`T` holds no value at the midpoint, as for a fine cell above `1/2`, the value is a cell edge.
+An unsigned `T` returns the digits themselves: each coordinate is a left-aligned word
 holding its leading `8 * sizeof(T)` binary digits. `R` may be `NoRand`,
 [`OwenScramble`](@ref), [`MatousekScramble`](@ref) or [`DigitalShift`](@ref), each with
 `base = 2` and `pad` no larger than the bits of a generating-matrix word. The scrambles
