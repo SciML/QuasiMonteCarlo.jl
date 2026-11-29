@@ -485,9 +485,7 @@ lower-triangular matrix, as bit masks over the digits (row `k` is a mask whose p
 a word gives digit `k` of the product), and the shift.
 """
 function draw_digit_words(rng::AbstractRNG, R::MatousekScramble, ::Type{U}) where {U <: Unsigned}
-    matrix, shift = getmatousek(rng, Int(R.pad), R.base)
-    masks = [digits_to_word(U, row) for row in eachrow(matrix)]
-    return masks, digits_to_word(U, shift)
+    return digit_words(U, getmatousek(rng, Int(R.pad), R.base)...)
 end
 
 function draw_digit_words(rng::AbstractRNG, R::DigitalShift, ::Type{U}) where {U <: Unsigned}
