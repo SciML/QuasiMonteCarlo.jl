@@ -447,6 +447,16 @@ end
     end
 end
 
+@testset "RandomSample iterator follows the sampler's RNG" for ambient_seed in (1, 2)
+    Random.seed!(ambient_seed)
+    sampler = RandomSample(Xoshiro(295))
+    reference = RandomSample(Xoshiro(295))
+    iterator = DesignMatrix(8, 2, sampler, 4, Float32)
+    @test eltype(iterator) == Matrix{Float32}
+    @test [copy(X) for X in iterator] == [QuasiMonteCarlo.sample(8, 2, reference, Float32) for _ in 1:4]
+    @test rand(sampler.rng) == rand(reference.rng)
+end
+
 @testset "iterators" begin
     d = 4
     m = 14
@@ -454,9 +464,13 @@ end
     num_mat = 4
 
     f(x) = prod(x) * 2^length(x) # test function ∫f(x)dᵈx = 1
+    estimate(X) = mean(f(c) for c in eachcol(X))
+
+    reference = RandomSample(Xoshiro(295))
+    mc = DesignMatrix(n, d, RandomSample(Xoshiro(295)), num_mat)
+    @test [estimate(X) for X in mc] == [estimate(QuasiMonteCarlo.sample(n, d, reference)) for _ in 1:num_mat]
 
     algorithms = [
-        RandomSample(),
         Beta(0.2, 0.8),
         # LatticeRuleSample(R = Shift()), # TODO add support for LatticeRule
         SobolSample(R = OwenScramble(base = 2, pad = m)),
@@ -468,7 +482,7 @@ end
         iterator = DesignMatrix(n, d, algorithm, num_mat)
         X = QuasiMonteCarlo.next!(iterator)
         @test isa(X, Matrix{eltype(X)}) == true
-        μ = [mean(f(c) for c in eachcol(X)) for X in iterator] # Check that iterator do work!
+        μ = [estimate(X) for X in iterator] # Check that iterator do work!
         if !isa(algorithm, Beta) # The Beta distribution is not Uniform hence we do not expect the μ to be close to 1. We could compute the expected results but it would involve a β function dependency.
             @test μ ≈ ones(num_mat) atol = 5.0e-2 # the results for different randomization should all be close to 1. Arbitrarily we allow 5% error.
         end

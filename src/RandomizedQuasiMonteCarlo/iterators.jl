@@ -64,20 +64,21 @@ mutable struct DistributionDesignMat{T <: Real, T2} <: AbstractDesignMatrix
 end
 
 """
-    RandomDesignMat{T<:Real} <: AbstractDesignMatrix
+    RandomDesignMat{T<:Real, R<:AbstractRNG} <: AbstractDesignMatrix
 
 Create an iterator for multiple uniform randomization. This it similar to [`DistributionDesignMat`](@ref) with the field `D = Uniform()`
 One can use the common[`DesignMatrix`](@ref) interface to create the iterator.
 """
-mutable struct RandomDesignMat{T <: Real} <: AbstractDesignMatrix
+mutable struct RandomDesignMat{T <: Real, R <: AbstractRNG} <: AbstractDesignMatrix
     X::Array{T, 2} #array of size (N, d)
+    rng::R
     count::Int
 end
 
 Base.eltype(::Type{ScrambleDesignMat{T, I}}) where {T, I} = Matrix{T}
 Base.eltype(::Type{ShiftDesignMat{T}}) where {T} = Matrix{T}
 Base.eltype(::Type{DistributionDesignMat{T}}) where {T} = Matrix{T}
-Base.eltype(::Type{RandomDesignMat{T}}) where {T} = Matrix{T} # TODO one could create a type for AbstractDistribution to include RandomDesignMat and DistributionDesignMat
+Base.eltype(::Type{<:RandomDesignMat{T}}) where {T} = Matrix{T} # TODO one could create a type for AbstractDistribution to include RandomDesignMat and DistributionDesignMat
 
 """
     DesignMatrix(n, d, sampler, num_mats, T = Float64)
@@ -89,7 +90,7 @@ The iterator is useful when a computation needs independent randomized QMC
 realizations but allocating all matrices at once is undesirable. For a
 deterministic sampler, the five-argument form uses the sampler's `R` field;
 the six-argument form selects `randomization` explicitly. `RandomSample` also
-has a five-argument form and generates independent Monte Carlo matrices.
+has a five-argument form and draws each matrix from the sampler's RNG.
 
 # Arguments
 
@@ -165,13 +166,13 @@ end
 
 function DesignMatrix(N, d, D::RandomSample, num_mats, T::DataType = Float64)
     X = initialize(N, d, D, T)
-    return RandomDesignMat(X, num_mats)
+    return RandomDesignMat(X, D.rng, num_mats)
 end
 
 next!(DM::ScrambleDesignMat) = scramble!(DM.X, DM.random_bits, DM.bits, DM.R)
 next!(DM::ShiftDesignMat) = randomize!(DM.X, DM.R)
 next!(DM::DistributionDesignMat) = rand!(DM.D, DM.X)
-next!(DM::RandomDesignMat) = rand!(DM.X)
+next!(DM::RandomDesignMat) = rand!(DM.rng, DM.X)
 
 """
     unrandomized_points(n, d, sampler, T) -> Matrix{T}
