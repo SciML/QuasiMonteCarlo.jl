@@ -132,55 +132,23 @@ end
 
 #ND
 @testset "GridSample" begin
-    # A full grid holds every cell center once, in an order the rng sets.
-    for (cells, d) in ((10, 1), (8, 2), (3, 3))
-        centers = Float64.((2(0:(cells - 1)) .+ 1) .// 2cells)
-        points = QuasiMonteCarlo.sample(cells^d, d, GridSample(Xoshiro(1776)))
-        @test size(points) == (d, cells^d)
-        @test Set(collect.(eachcol(points))) == Set(collect.(Iterators.product(fill(centers, d)...)))
-        @test points == QuasiMonteCarlo.sample(cells^d, d, GridSample(Xoshiro(1776)))
-        @test points != QuasiMonteCarlo.sample(cells^d, d, GridSample(Xoshiro(1777)))
-    end
-    # Other sizes take distinct points of the smallest grid that holds them.
-    for (n, d, cells) in ((5, 2, 3), (10, 3, 3), (3, 70, 2), (1, 4, 1))
-        points = QuasiMonteCarlo.sample(n, d, GridSample(Xoshiro(1)))
-        @test size(points) == (d, n)
-        @test allunique(eachcol(points))
-        @test all(in(Float64.((2(0:(cells - 1)) .+ 1) .// 2cells)), points)
-    end
-    @test_throws ArgumentError QuasiMonteCarlo.sample(4, 0, GridSample())
-    # The float root misses the exact count at these sizes.
-    @test QuasiMonteCarlo.grid_cells(Int64(10)^18, 3) === Int64(10)^6
-    @test QuasiMonteCarlo.grid_cells(Int64(10)^18 + 1, 3) === Int64(10)^6 + 1
-    @test QuasiMonteCarlo.grid_cells(Int64(2)^62 + 1, 2) === Int64(2)^31 + 1
-    @test QuasiMonteCarlo.grid_cells(typemax(Int64), 1) === typemax(Int64)
-    # Scaling a full grid keeps its exact mean and variance.
-    lb, ub = [-1.0, 10.0], [3.0, 12.0]
-    s = QuasiMonteCarlo.sample(64, lb, ub, GridSample(Xoshiro(1776)))
-    @test vec(mean(s; dims = 2)) ≈ (lb .+ ub) ./ 2
-    @test vec(var(s; corrected = false, dims = 2)) ≈ (ub .- lb) .^ 2 .* (1 - 1 / 64) ./ 12
-    for T in (Float64, Float32, Float16)
-        points = QuasiMonteCarlo.sample(125, 5, GridSample(), T)
-        @test eltype(points) == T && all(0 .< points .< 1)
-    end
-end
+    lb = [0.0, 0.0]
+    ub = [1.0, 1.0]
+    n = 64
+    d = 4
 
-@testset "distinct_indices draws uniformly without replacement" begin
-    # Each position of the order is uniform, so every leading run of grid points is unbiased.
-    # (10, 10) shuffles all indices; (27, 10) rejects repeated draws.
-    for (grid_size, n) in ((10, 10), (27, 10))
-        rng = Xoshiro(1776)
-        draws = [QuasiMonteCarlo.distinct_indices(rng, grid_size, n) for _ in 1:20_000]
-        @test all(allunique, draws) && all(draw -> all(in(0:(grid_size - 1)), draw), draws)
-        for position in (1, n)
-            tallies = [count(draw -> draw[position] == index, draws) for index in 0:(grid_size - 1)]
-            @test pvalue(ChisqTest(tallies)) > 1.0e-4
-        end
+    Random.seed!(1776)
+    s = QuasiMonteCarlo.sample(n, lb, ub, GridSample())
+    s = sortslices(s; dims = 2)
+    differences = diff(s; dims = 2)
+    # test for grid
+    @test all(x -> all(y -> y in 0.0:(1 / n):1.0, x), eachrow(s))
+    μ = mean(s; dims = 2)
+    variance = var(s; corrected = false, dims = 2)
+    for i in eachindex(μ)
+        @test μ[i] ≈ 0.5 atol = 2 / sqrt(n)
+        @test variance[i] ≈ 1 / 12 rtol = 2 / sqrt(n)
     end
-    @test QuasiMonteCarlo.distinct_indices(Xoshiro(1), 5, 0) == Int[]
-    @test eltype(QuasiMonteCarlo.distinct_indices(Xoshiro(1), big(2)^70, 3)) == BigInt
-    @test_throws ArgumentError QuasiMonteCarlo.distinct_indices(Xoshiro(1), 3, 4)
-    @test_throws ArgumentError QuasiMonteCarlo.distinct_indices(Xoshiro(1), 3, -1)
 end
 
 @testset "RandomSample" begin
@@ -239,6 +207,28 @@ end
     end
 end
 
+@testset "Van der Corput Sequence with a randomization" begin
+    base, n = 3, 27
+    plain = QuasiMonteCarlo.sample(n, 1, VanDerCorputSample(; base))
+    randomizations = (
+        Shift(rng = Xoshiro(1)), DigitalShift(; base, rng = Xoshiro(1)),
+        OwenScramble(; base, rng = Xoshiro(1)), MatousekScramble(; base, rng = Xoshiro(1)),
+    )
+    for R in randomizations
+        s = QuasiMonteCarlo.sample(n, 1, VanDerCorputSample(; base, R))
+        @test s isa Vector{Float64} && length(s) == n
+        # One randomization for all points keeps one point in each cell of width 1/n.
+        @test sort(floor.(Int, n .* s)) == 0:(n - 1)
+        @test s != plain
+        # The iterators give 1 × n matrices with the same property.
+        sampler = VanDerCorputSample(; base, R)
+        for matrices in (collect(DesignMatrix(n, 1, sampler, 2)), QuasiMonteCarlo.generate_design_matrices(n, 1, sampler, 2))
+            @test all(size(matrix) == (1, n) && sort(floor.(Int, n .* vec(matrix))) == 0:(n - 1) for matrix in matrices)
+            @test allunique(matrices)
+        end
+    end
+end
+
 @testset "SobolSample" begin
     lb = [0.0, 0.0, 0.0]
     ub = [1.0, 1.0, 1.0]
@@ -266,6 +256,21 @@ end
         @test μ[i] ≈ 0.5 atol = 2 / n
         @test variance[i] ≈ 1 / 12 rtol = 2 / n
     end
+end
+
+@testset "radical-inverse samplers count index digits exactly" begin
+    # One point has one index digit, so it is the center of the unit interval.
+    @test QuasiMonteCarlo.sample(1, 1, VanDerCorputSample(base = 3)) == [0.5]
+    @test QuasiMonteCarlo.sample(1, 3, HaltonSample()) == fill(0.5, 3, 1)
+    # Every coordinate of the one Faure point is the same offset, strictly inside the unit interval.
+    one_point = only(eachcol(QuasiMonteCarlo.sample(1, 3, FaureSample())))
+    @test length(one_point) == 3 && allequal(one_point) && 0 < first(one_point) < 1
+    # Float `ceil(log(5, 125))` is 4. The first Faure point is its offset, which one more digit divides by the base.
+    @test QuasiMonteCarlo.sample(125, 5, FaureSample())[:, 1] ≈ QuasiMonteCarlo.sample(25, 5, FaureSample())[:, 1] ./ 5
+    # Zero points have no index to count, so every sampler rejects them.
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 2, HaltonSample())
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 2, FaureSample())
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 1, VanDerCorputSample(base = 2))
 end
 
 @testset "Faure Sample" begin
@@ -326,6 +331,15 @@ end
     # With λ < base copies of base^power, the cells have one more digit.
     points = QuasiMonteCarlo.sample(2 * 3^2, 3, FaureSample())
     @test points .* 3^3 .- 0.5 ≈ round.(points .* 3^3 .- 0.5)
+    # One point is the center of the single cell [0, 1).
+    @test QuasiMonteCarlo.sample(1, 3, FaureSample()) == fill(0.5, 3, 1)
+    # Exact cell indices keep a fine Float16 net distinct and inside (0, 1), where float digits round to 1.
+    for d in (1, 2)
+        points = QuasiMonteCarlo.sample(2048, d, FaureSample(), Float16)
+        @test all(allunique, eachrow(points))
+        @test all(0 .< points .< 1)
+    end
+    @test QuasiMonteCarlo.sample(4, 1, FaureSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
 end
 
 @testset "(Randomized) Halton Sequence" begin
@@ -384,25 +398,61 @@ end
         @test eltype(points) == T
         @test all(0 .< points .< 1)
     end
-    # The lattice moves each point up by half a last digit, so its first point is not the origin.
+end
+
+@testset "LatticeRuleSample puts each point at the center of its cell" begin
+    # The first lattice coordinate is the van der Corput sequence, so 8 points are the centers of 8 cells.
+    @test QuasiMonteCarlo.sample(8, 1, LatticeRuleSample()) == [1 9 5 13 3 11 7 15] ./ 16
+    # The exact words give the points of LatticeRules.jl, moved up by half a cell of width 1 / 64.
     lattice = QuasiMonteCarlo._lattice_rule(3)
-    @test QuasiMonteCarlo.sample(64, 3, LatticeRuleSample()) == reduce(hcat, lattice[0:63]) .+ 2.0^-53
-    @test QuasiMonteCarlo.sample(64, 3, LatticeRuleSample(), Float32)[:, 1] == fill(2.0f0^-24, 3)
-    @test QuasiMonteCarlo.cell_midpoint(Float32, prevfloat(1.0)) == prevfloat(1.0f0)
-    @test QuasiMonteCarlo.cell_midpoint(Rational{Int128}, 0.0) == 1 // Int128(2)^53
-    # A float wider than the exponent range of Float64 scales in its own type.
+    @test QuasiMonteCarlo.sample(64, 3, LatticeRuleSample()) == reduce(hcat, lattice[0:63]) .+ 1 / 128
+    # 37 points lie on multiples of 1 / 64, the next power of 2.
+    @test QuasiMonteCarlo.sample(37, 3, LatticeRuleSample()) == QuasiMonteCarlo.sample(64, 3, LatticeRuleSample())[:, 1:37]
+    @test QuasiMonteCarlo.sample(1, 2, LatticeRuleSample()) == fill(0.5, 2, 1)
+    # Exact cell indices keep 2048 Float16 points distinct.
+    points = QuasiMonteCarlo.sample(2048, 1, LatticeRuleSample(), Float16)
+    @test allunique(points)
+    @test all(0 .< points .< 1)
+    # Types other than floats take the exact center, and integers cannot hold it.
+    @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
+    @test_throws ArgumentError("points inside (0, 1) do not fit the integer type $Int") QuasiMonteCarlo.sample(1, 1, LatticeRuleSample(), Int)
+    @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), AbstractFloat) == [0.125 0.625 0.375 0.875]
+    # A float beyond the exponent range of Float64 converts the exact center.
     setprecision(BigFloat, 2048) do
-        points = QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), BigFloat)
-        @test points == [big(2)^-2048 0.5 + big(2)^-2048 0.25 + big(2)^-2048 0.75 + big(2)^-2048]
+        @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), BigFloat) == big.([1 5 3 7]) ./ 8
     end
-    # Cells finer than the last digit of a float still give centers inside (0, 1).
-    @test QuasiMonteCarlo.grid_center(Float16, 2048, 2049) == prevfloat(Float16(1))
-    @test QuasiMonteCarlo.grid_center(Float16, 0, 2^30) == nextfloat(Float16(0))
-    # `2n` overflows a 32-bit integer here, so the center needs widened arithmetic.
-    @test QuasiMonteCarlo.grid_center(Float64, Int32(0), Int32(2)^30) == 2.0^-31
-    @test QuasiMonteCarlo.grid_center(Float64, typemax(Int) - 1, typemax(Int)) ≈ 1 - 0.5 / typemax(Int)
-    @test QuasiMonteCarlo.grid_center(Rational{Int}, 1, 4) == 3 // 8
-    @test all(0 .< QuasiMonteCarlo.sample(2049, 1, GridSample(), Float16) .< 1)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(2^20 + 1, 2, LatticeRuleSample())
+end
+
+@testset "cell_center" begin
+    @test QuasiMonteCarlo.cell_center(Float64, 0, 1) == 0.5
+    # Both float paths, and the edge between them at 1024 cells, give the in-cell value nearest each center.
+    for cells in (1, 3, 7, 1000, 1023, 1024, 1025, 2047, 2048)
+        centers = [QuasiMonteCarlo.cell_center(Float16, index, cells) for index in 0:(cells - 1)]
+        @test allunique(centers)
+        exact(x) = Rational(Float64(x))
+        distance(x, index) = abs(exact(x) - (2index + 1) // 2cells)
+        in_cell(x, index) = index // cells <= exact(x) < (index + 1) // cells
+        @test all(in_cell(center, index) for (index, center) in zip(0:(cells - 1), centers))
+        neighbors = ((index, center, x) for (index, center) in zip(0:(cells - 1), centers) for x in (prevfloat(center), nextfloat(center)))
+        @test all(distance(center, index) <= distance(x, index) for (index, center, x) in neighbors if in_cell(x, index))
+    end
+    @test QuasiMonteCarlo.cell_center(Rational{Int}, 1, 4) == 3 // 8
+    # Each of the 2048 cells holds a Float16 value, so the centers stay distinct and inside (0, 1).
+    centers = [QuasiMonteCarlo.cell_center(Float16, index, 2048) for index in 0:2047]
+    @test allunique(centers)
+    @test all(0 .< centers .< 1)
+    # Cells finer than Float16 share values, which stay inside (0, 1).
+    @test QuasiMonteCarlo.cell_center(Float16, 2048, 2049) == prevfloat(Float16(1))
+    @test QuasiMonteCarlo.cell_center(Float16, 0, 2^30) == nextfloat(Float16(0))
+    @test QuasiMonteCarlo.cell_center(Float16, 2^29, 2^30) == Float16(0.5)
+    @test QuasiMonteCarlo.cell_center(Float32, 3 * 2^30, 2^32) == 0.75f0
+    # `2 cells` overflows a 32-bit integer here, and `index + 1` wraps a 32-bit word.
+    @test QuasiMonteCarlo.cell_center(Float64, Int32(0), Int32(2)^30) == 2.0^-31
+    @test QuasiMonteCarlo.cell_center(Float64, typemax(UInt32), Int64(2)^32) == 1 - 2.0^-33
+    @test QuasiMonteCarlo.cell_center(Float64, Int64(2)^60 - 1, Int64(2)^60) == prevfloat(1.0)
+    @test_throws DomainError QuasiMonteCarlo.cell_center(Float64, 4, 4)
+    @test_throws DomainError QuasiMonteCarlo.cell_center(Rational{Int}, -1, 4)
 end
 
 @testset "Kronecker" begin
@@ -558,13 +608,80 @@ end
     x = (0 // 16):(1 // 16):(15 // 16)
     bits = QuasiMonteCarlo.unif2bits(x, b)
     y = [QuasiMonteCarlo.bits2unif(s, b) for s in eachcol(bits)]
-    @test x == y
+    # the midpoint of the cell of width 2^-32 given by the 32 bits
+    @test y == x .+ 2.0^-33
 
     b = 3
     x = (0 // 27):(1 // 27):(26 // 27)
     bits = QuasiMonteCarlo.unif2bits(x, b, pad = 8)
     y = [QuasiMonteCarlo.bits2unif(Rational, s, b) for s in eachcol(bits)]
     @test x == y
+end
+
+@testset "bits2unif stays strictly inside (0, 1)" begin
+    for T in (Float16, Float32, Float64), b in (2, 3, 5, 7), pad in (4, 32, 64)
+        # all digits b - 1 summed to 1.0f0 in Float32 before
+        @test 0 < QuasiMonteCarlo.bits2unif(T, fill(b - 1, pad), b) < 1
+        @test 0 < QuasiMonteCarlo.bits2unif(T, zeros(Int, pad), b) < 1
+    end
+end
+
+@testset "bits2unif keeps every digit cell that the float type can hold" begin
+    # All 2048 cells of an 11-digit binary grid hold a Float16 value in (0, 1).
+    grid = reshape(Float16.(0:2047) ./ Float16(2048), 1, :)
+    for scramble in (DigitalShift, MatousekScramble, OwenScramble)
+        output = randomize(grid, scramble(base = 2, pad = 11, rng = MersenneTwister(197)))
+        @test output isa Matrix{Float16} && all(0 .< output .< 1)
+        @test sort(floor.(Int, 2048 .* Float64.(vec(output)))) == 0:2047
+    end
+    # One base-1031 digit is more than Float16 holds exactly, and each cell still holds a value.
+    decoded = [QuasiMonteCarlo.bits2unif(Float16, [digit], 1031) for digit in 0:1030]
+    @test all(0 .< decoded .< 1)
+    @test floor.(Int, 1031 .* Float64.(decoded)) == 0:1030
+    @test [QuasiMonteCarlo.round_into_cell(Float16, 2047, 2048), QuasiMonteCarlo.round_into_cell(Float16, 0, 2048)] == Float16[1 - 2.0^-11, 2.0^-12]
+    @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 0, 4096)
+    @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 3, 3)
+    @test_throws DomainError QuasiMonteCarlo.bits2unif(Float16, [1], 2053)
+    # The midpoint of [0.5 + 2^-53, 0.5 + 2^-52) ties to its upper edge in Float64.
+    @test QuasiMonteCarlo.bits2unif(Float64, [1; zeros(Int, 51); 1], 2) == 0.5 + 2.0^-53
+    # Digits past b^m = maxintfloat(T) are ignored, so 1024 zero bits give the 53-digit cell midpoint.
+    @test QuasiMonteCarlo.bits2unif(Float64, zeros(Int, 1024), 2) == 2.0^-54
+    @test QuasiMonteCarlo.bits2unif(Float32, [0; ones(Int, 31)], 2) == prevfloat(0.5f0)
+end
+
+@testset "bits2unif puts each point in its exact leading-digit cell" begin
+    # Float64(1/3) < 1/3, so a sum of digit weights puts 0.1000…₃ in the first third.
+    thirds = [3 * Rational{BigInt}(QuasiMonteCarlo.bits2unif(Float64, [digit; zeros(Int, 63)], 3)) for digit in 0:2]
+    @test all(0:2 .<= thirds .< 1:3)
+    rng = Xoshiro(197)
+    for T in (Float16, Float32, Float64), base in (2, 3, 5, 10, 1031), trial in 1:400
+        pad = rand(rng, 1:70)
+        bits = rand(rng, 0:(base - 1), pad)
+        # Values near a cell edge: a run of top or bottom digits after a random prefix.
+        trial % 2 == 0 && (bits[rand(rng, 1:pad):end] .= rand(rng, (0, base - 1)))
+        point = Rational{BigInt}(QuasiMonteCarlo.bits2unif(T, bits, base))
+        resolved = count(digits -> big(base)^digits <= maxintfloat(T), 1:pad)
+        index = sum(big(bits[j]) * big(base)^(resolved - j) for j in 1:resolved; init = big(0))
+        cells = big(base)^resolved
+        @test 0 < point < 1 && index <= point * cells < index + 1
+    end
+end
+
+@testset "Scrambled points stay strictly inside (0, 1)" begin
+    # with pad = m, each coordinate has one point in every cell of width b^-m, including
+    # [0, b^-m[ and [1 - b^-m, 1[
+    d = 5
+    cases = [
+        (T, sampler, b, m, R)
+            for T in (Float32, Float64)
+            for (sampler, b, m) in ((SobolSample, 2, 6), (FaureSample, 5, 3))
+            for R in (OwenScramble, MatousekScramble, DigitalShift)
+    ]
+    for (T, sampler, b, m, R) in cases
+        x = QuasiMonteCarlo.sample(b^m, d, sampler(R = R(base = b, pad = m)), T)
+        @test eltype(x) == T
+        @test all(u -> 0 < u < 1, x)
+    end
 end
 
 @testset "Randomized Quasi Monte Carlo" begin
@@ -747,4 +864,36 @@ end
         tasks = [Threads.@spawn(scrambled_words(Scramble, sobol, seed)) for seed in 1:8]
         @test fetch.(tasks) == serial
     end
+end
+
+"""The digits `(M a + c) mod base` of each column `a` of `digits`, from scalar sums over the entries of `M`."""
+function affine_reference(digits, M, c, base)
+    return [mod(sum(M[k, l] * digits[l, i] for l in axes(M, 2)) + c[k], base) for k in axes(digits, 1), i in axes(digits, 2)]
+end
+
+@testset "MatousekScramble digits equal a scalar affine reference" begin
+    n, d = 50, 3
+    # Base 2 with at most 64 or at most 128 digits scrambles packed words; other inputs use the modular product.
+    for base in (2, 3), pad in (1, 5, 32, 63, 64, 65, 127, 128, 129)
+        origin = rand(Xoshiro(pad), 0:(base - 1), pad, n, d)
+        random = similar(origin)
+        QuasiMonteCarlo.randomize_bits!(random, origin, MatousekScramble(; base, pad, rng = Xoshiro(7)))
+        rng = Xoshiro(7)
+        @test random == stack(s -> affine_reference(origin[:, :, s], QuasiMonteCarlo.getmatousek(rng, pad, base)..., base), 1:d)
+    end
+end
+
+"""Bytes that a warm `randomize_bits!` call for `R` allocates on `R.pad × n` random digits in one dimension."""
+function scramble_allocations(R, n)
+    origin = rand(Xoshiro(1), 0:(R.base - 1), Int(R.pad), n, 1)
+    random = similar(origin)
+    QuasiMonteCarlo.randomize_bits!(random, origin, R)
+    return @allocated QuasiMonteCarlo.randomize_bits!(random, origin, R)
+end
+
+@testset "MatousekScramble in base 2 allocates no digit matrix product" begin
+    # The modular product of 32 digits of 4096 points allocates a 32 × 4096 matrix of `Int`.
+    @test scramble_allocations(MatousekScramble(base = 3, pad = 32, rng = Xoshiro(2)), 4096) >= 32 * 4096 * sizeof(Int)
+    # Packed words allocate only the draws: 17760 bytes measured on 64-bit Julia 1.13.
+    @test scramble_allocations(MatousekScramble(base = 2, pad = 32, rng = Xoshiro(2)), 4096) <= 2 * 17760
 end

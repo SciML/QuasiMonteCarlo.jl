@@ -41,6 +41,9 @@ they are much less efficient than the Sobol sequence at integrating functions wi
 effective dimension (functions where the first few inputs dominate the evaluation).
 
 The Faure sequence in dimension `s` forms a `(0, s)`-sequence with base `b = nextprime(s)`.
+Its first `n` points lie in cells of width `1 / nextpow(b, n)`. Each coordinate is the center
+of its cell, so no coordinate is 0 or 1. A float type converts the center as
+`QuasiMonteCarlo.cell_center` does.
 
 A Faure sequence must have a supported length of `k * base^s` with an integer
 `k` satisfying `1 ≤ k < base`.
@@ -69,7 +72,7 @@ end
         skipchecks = false
     )
     base = nextprime(dimension)
-    n_digits = ceil(Int, log(base, n))
+    n_digits = _index_digits(n, base)
     power = n_digits - 1
 
     if !skipchecks && (n % prevpow(base, n) ≠ 0)
@@ -85,14 +88,13 @@ end
     return randomize(_faure_samples(n, n_digits, dimension, T), S.R)
 end
 
-@fastmath @views function _faure_samples(
+@views function _faure_samples(
         n_samples::I, n_digits::I, dimension::I,
         ::Type{F} = Float64
     ) where {I <: Integer, F}
     base = nextprime(dimension)
-    inv_base = inv(base)
-    # Center each point in the finest grid of base^m cells that has at least n_samples cells.
-    offset = inv(2nextpow(base, n_samples))
+    # A point lies in one of `nextpow(base, n)` cells. One point has index 0 in the single cell [0, 1).
+    cells = nextpow(base, n_samples)
 
     # Upper triangular Pascal matrix
     pascal = pascal_mat(n_digits, base)
@@ -115,7 +117,12 @@ end
             if dim_idx ≠ 1
                 dgs .= (permutation * dgs) .% base
             end
-            vdc[sample_idx] = evalpoly(inv_base, dgs) * inv_base + offset
+            # `dgs[1]` is the leading digit of the point, so the digits read as its exact cell index.
+            index = zero(I)
+            for digit in dgs
+                index = index * base + digit
+            end
+            vdc[sample_idx] = cell_center(F, index, cells)
         end
     end
     return faure
