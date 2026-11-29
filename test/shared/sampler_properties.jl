@@ -79,9 +79,10 @@ end
     end
 end
 
-@testset "samplers: property: invalid sizes and bounds throw argument errors" begin
+@testset "samplers: property: invalid sizes and bounds throw input errors" begin
     @check max_examples = 300 function nonpositive_sizes_throw(sampler = Data.SampledFrom(ALL_SAMPLERS), n = Data.Integers(-1000, 0))
-        return throws(ArgumentError, () -> QuasiMonteCarlo.sample(n, zeros(2), ones(2), sampler))
+        return throws(DomainError, () -> QuasiMonteCarlo.sample(n, zeros(2), ones(2), sampler)) &&
+            throws(DomainError, () -> QuasiMonteCarlo.sample(n, 2, sampler))
     end
     @check max_examples = 300 function inverted_bounds_throw(
             sampler = Data.SampledFrom(ALL_SAMPLERS), d = Data.Integers(1, 5), flipped = Data.Integers(1, 5),
