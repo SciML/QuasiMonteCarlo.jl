@@ -253,9 +253,10 @@ bounds form maps every coordinate to its corresponding interval `[lb[i], ub[i]]`
 
 # Throws
 
-- `AssertionError`: If the bounds have different lengths or a lower bound
-  exceeds its corresponding upper bound.
-- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid.
+- `AssertionError`: In the bounds form, if `n ≤ 0`, the bounds have different
+  lengths, or a lower bound exceeds its corresponding upper bound.
+- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid
+  in the unit-box form.
 
 # Examples
 
@@ -295,10 +296,10 @@ function generate_design_matrices(
         n, lb, ub, sampler,
         num_mats = 2
     )
-    if n <= 0
-        throw(ZeroSamplesError())
-    end
-    @assert length(lb) == length(ub)
+    # Check the count before reading the bounds, which may be long or single-pass iterators.
+    _check_sequence(n)
+    lb, ub = collect(lb), collect(ub)
+    _check_sequence(lb, ub, n)
     # Integer bounds give float points, as in the bounds form of `sample`.
     lb, ub = float.(lb), float.(ub)
 
