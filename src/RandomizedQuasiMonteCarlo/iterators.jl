@@ -147,6 +147,7 @@ function DesignMatrix(
         num_mats::Integer,
         T = Float64
     )
+    check_scramble(S, d, R)
     X, random_bits, bits = initialize(N, d, S, R, T)
     return ScrambleDesignMat(X, random_bits, bits, R, num_mats)
 end
