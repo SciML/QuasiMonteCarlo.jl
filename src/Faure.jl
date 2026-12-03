@@ -68,8 +68,9 @@ end
         n::Integer, dimension::Integer, S::FaureSample, T = Float64;
         skipchecks = false
     )
+    check_scramble(S, dimension, S.R)
     base = nextprime(dimension)
-    n_digits = ceil(Int, log(base, n))
+    n_digits = _index_digits(n, base)
     power = n_digits - 1
 
     if !skipchecks && (n % prevpow(base, n) ≠ 0)

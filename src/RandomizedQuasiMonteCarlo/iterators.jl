@@ -25,24 +25,9 @@ function Base.iterate(s::AbstractDesignMatrix, state = 1)
 end
 
 """
-    OwenDesignMat{T<:Real, I<:Integer, F<:Integer} <: AbstractDesignMatrix
-
-Create an Owen scrambling iterator for doing multiple i.i.d. [`OwenScrambling`](@ref) randomization.
-One can use the common[`DesignMatrix`](@ref) interface to create the iterator.
-"""
-mutable struct OwenDesignMat{T <: Real, I <: Integer, F <: Integer} <: AbstractDesignMatrix
-    X::Array{T, 2} #array of size (N, d)
-    random_bits::Array{I, 3} #array of size (pad, N, d)
-    bits::Array{I, 3} #array of size (pad, N, d)
-    indices::Array{F, 3} #array of size (m, N, d)
-    R::OwenScramble
-    count::Int
-end
-
-"""
     ScrambleDesignMat{T<:Real, I<:Integer} <: AbstractDesignMatrix
 
-Create a scrambling iterator (Digital Shift or Matousek depending on the `R` field) for doing multiple i.i.d. [`DigitalShift`](@ref) or [`MatousekScrambling`](@ref) randomization.
+Create a scrambling iterator for multiple i.i.d. [`OwenScramble`](@ref), [`MatousekScramble`](@ref) or [`DigitalShift`](@ref) randomizations, as the `R` field selects.
 One can use the common[`DesignMatrix`](@ref) interface to create the iterator.
 """
 mutable struct ScrambleDesignMat{T <: Real, I <: Integer} <: AbstractDesignMatrix
@@ -89,7 +74,6 @@ mutable struct RandomDesignMat{T <: Real} <: AbstractDesignMatrix
     count::Int
 end
 
-Base.eltype(::Type{OwenDesignMat{T, I, F}}) where {T, I, F} = Matrix{T}
 Base.eltype(::Type{ScrambleDesignMat{T, I}}) where {T, I} = Matrix{T}
 Base.eltype(::Type{ShiftDesignMat{T}}) where {T} = Matrix{T}
 Base.eltype(::Type{DistributionDesignMat{T}}) where {T} = Matrix{T}
@@ -159,22 +143,11 @@ function DesignMatrix(
         N,
         d,
         S::DeterministicSamplingAlgorithm,
-        R::OwenScramble,
-        num_mats::Integer,
-        T::DataType = Float64
-    )
-    X, random_bits, bits, indices = initialize(N, d, S, R, T)
-    return OwenDesignMat(X, random_bits, bits, indices, R, num_mats)
-end
-
-function DesignMatrix(
-        N,
-        d,
-        S::DeterministicSamplingAlgorithm,
         R::ScrambleMethod,
         num_mats::Integer,
         T = Float64
     )
+    check_scramble(S, d, R)
     X, random_bits, bits = initialize(N, d, S, R, T)
     return ScrambleDesignMat(X, random_bits, bits, R, num_mats)
 end
@@ -196,7 +169,6 @@ function DesignMatrix(N, d, D::RandomSample, num_mats, T::DataType = Float64)
     return RandomDesignMat(X, num_mats)
 end
 
-next!(DM::OwenDesignMat) = scramble!(DM.X, DM.random_bits, DM.bits, DM.indices, DM.R)
 next!(DM::ScrambleDesignMat) = scramble!(DM.X, DM.random_bits, DM.bits, DM.R)
 next!(DM::ShiftDesignMat) = randomize!(DM.X, DM.R)
 next!(DM::DistributionDesignMat) = rand!(DM.D, DM.X)
@@ -210,33 +182,7 @@ A `VanDerCorputSample` gives a vector, which becomes a `1 × n` matrix.
 """
 unrandomized_points(n, d, sampler, T) = reshape(sample(n, d, (@set sampler.R = NoRand()), T), d, n)
 
-## OwenScramble
-function initialize(n, d, sampler, R::OwenScramble, T::DataType = Float64)
-    points = permutedims(unrandomized_points(n, d, sampler, T))
-
-    b = R.base
-    bits = unif2bits(points, b, pad = R.pad)
-    random_bits = similar(bits)
-    random_points = similar(points)
-    indices = which_permutation(bits, R.base)
-    return random_points, random_bits, bits, indices
-end
-
-function scramble!(
-        random_points::AbstractArray{T},
-        random_bits,
-        bits,
-        indices,
-        R::OwenScramble
-    ) where {T <: Real}
-    randomize_bits!(random_bits, bits, indices, R)
-    for i in CartesianIndices(random_points)
-        random_points[i] = bits2unif(T, @view(random_bits[:, i]), R.base)
-    end
-    return permutedims(random_points)
-end
-
-## Other scramble
+## Scramble
 
 function initialize(n, d, sampler, R::ScrambleMethod, T::DataType = Float64)
     points = permutedims(unrandomized_points(n, d, sampler, T))
@@ -303,9 +249,10 @@ bounds form maps every coordinate to its corresponding interval `[lb[i], ub[i]]`
 
 # Throws
 
-- `AssertionError`: If the bounds have different lengths or a lower bound
-  exceeds its corresponding upper bound.
-- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid.
+- `AssertionError`: In the bounds form, if `n ≤ 0`, the bounds have different
+  lengths, or a lower bound exceeds its corresponding upper bound.
+- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid
+  in the unit-box form.
 
 # Examples
 
@@ -345,10 +292,10 @@ function generate_design_matrices(
         n, lb, ub, sampler,
         num_mats = 2
     )
-    if n <= 0
-        throw(ZeroSamplesError())
-    end
-    @assert length(lb) == length(ub)
+    # Check the count before reading the bounds, which may be long or single-pass iterators.
+    _check_sequence(n)
+    lb, ub = collect(lb), collect(ub)
+    _check_sequence(lb, ub, n)
 
     # Generate a vector of num_mats independent "randomized" version of the QMC sequence
     out = generate_design_matrices(n, length(lb), sampler, num_mats, eltype(lb))
