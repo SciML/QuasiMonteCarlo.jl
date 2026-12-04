@@ -28,7 +28,7 @@ ub = [1.0, 20.0]
 n = 5
 d = 2
 
-s = QuasiMonteCarlo.sample(n, lb, ub, GridSample())
+s = QuasiMonteCarlo.sample(9, lb, ub, GridSample()) # a grid holds m^d points
 s = QuasiMonteCarlo.sample(n, lb, ub, Uniform())
 s = QuasiMonteCarlo.sample(n, lb, ub, SobolSample())
 s = QuasiMonteCarlo.sample(n, lb, ub, LatinHypercubeSample())
@@ -82,7 +82,7 @@ Sampling methods `SamplingAlgorithm` are divided into two subtypes
 
   - `DeterministicSamplingAlgorithm`
     
-      + `GridSample` for samples on a regular grid.
+      + `GridSample` for the centers of a tensor grid of `m^d` cells.
       + `SobolSample` for the Sobol sequence.
       + `FaureSample` for the Faure sequence.
       + `LatticeRuleSample` for a randomly-shifted rank-1 lattice rule.
