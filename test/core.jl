@@ -486,6 +486,15 @@ end
     mc = DesignMatrix(n, d, RandomSample(Xoshiro(295)), num_mat)
     @test [estimate(X) for X in mc] == [estimate(QuasiMonteCarlo.sample(n, d, reference)) for _ in 1:num_mat]
 
+    @testset "default RandomSample" begin
+        Random.seed!(295)
+        expected = [rand(Float64, d, n) for _ in 1:num_mat]
+        expected_next = rand()
+        Random.seed!(295)
+        @test [copy(X) for X in DesignMatrix(n, d, RandomSample(), num_mat)] == expected
+        @test rand() == expected_next
+    end
+
     algorithms = [
         Beta(0.2, 0.8),
         # LatticeRuleSample(R = Shift()), # TODO add support for LatticeRule
