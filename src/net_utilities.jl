@@ -138,7 +138,8 @@ function round_into_cell(::Type{T}, index::Integer, cells::Integer) where {T <: 
     0 <= index < cells <= maxintfloat(T) || throw(DomainError((index, cells), "the cell must lie in [0, 1) and hold a $T value"))
     W = promote_type(T, Float64)
     # Exact, as `cells ≤ maxintfloat(T) ≤ maxintfloat(W)`.
-    lower, upper, scale = W(index), W(index + 1), W(cells)
+    # `W(index) + 1` is exact, where `index + 1` can wrap in the type of `index`.
+    lower, upper, scale = W(index), W(index) + one(W), W(cells)
     rounded = T((lower + one(W) / 2) / scale)
     while fma(W(rounded), scale, -upper) >= 0
         rounded = prevfloat(rounded)
@@ -148,6 +149,65 @@ function round_into_cell(::Type{T}, index::Integer, cells::Integer) where {T <: 
     end
     return rounded
 end
+
+"""
+    cell_center(::Type{T}, index::Integer, cells::Integer) -> T
+
+Return the center `(index + 1/2) / cells` of cell `index` of the `cells` equal cells of `[0, 1)`, as a `T`.
+
+  - A float `T` with a value in every cell (`cells ≤ maxintfloat(T)`) gives the value nearest the center inside the cell.
+    Distinct cells thus give distinct values.
+  - A float `T` too coarse for the cells gives the rounded center, clamped into `(0, 1)`. Neighboring cells can share it.
+  - An integer `T` cannot hold a point inside `(0, 1)`, so it throws an `ArgumentError`.
+  - Other types, and abstract float types, convert the exact rational center.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.cell_center(Float64, 3, 4)
+0.875
+
+julia> QuasiMonteCarlo.cell_center(Float16, 2047, 2048) # the center rounds to 1, so it steps back into the cell
+Float16(0.9995)
+
+julia> QuasiMonteCarlo.cell_center(Rational{Int32}, 1, 4)
+3//8
+```
+"""
+function cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Real}
+    0 <= index < cells || throw(DomainError((index, cells), "the cell index must lie in 0:(cells - 1)"))
+    return _cell_center(T, index, cells)
+end
+
+function _cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: AbstractFloat}
+    isconcretetype(T) || return T(exact_cell_center(index, cells))
+    # With p = precision(T), the quotient errs by at most 2^-(p + 1), inside a half-width of at least 2^-p.
+    cells <= maxintfloat(T) / 2 && return (T(index) + one(T) / 2) / T(cells)
+    cells <= maxintfloat(T) && return round_into_cell(T, index, cells)
+    # Julia 1.10 converts a Rational to Float16 through `Inf / Inf`, so divide in a wider float.
+    W = promote_type(T, Float64)
+    return clamp(T((W(index) + one(W) / 2) / W(cells)), nextfloat(zero(T)), prevfloat(one(T)))
+end
+_cell_center(::Type{T}, ::Integer, ::Integer) where {T <: Integer} = throw(ArgumentError("points inside (0, 1) do not fit the integer type $T"))
+_cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Real} = T(exact_cell_center(index, cells))
+
+"""
+    exact_cell_center(index::Integer, cells::Integer) -> Rational
+
+Return the exact center `(2 index + 1) / (2 cells)`, in widened integers so that `2 cells` cannot overflow.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.exact_cell_center(Int32(0), Int32(2)^30)
+1//2147483648
+```
+"""
+exact_cell_center(index::Integer, cells::Integer) = (2widen(index) + 1) // (2widen(cells))
 
 function bits2unif(bits::AbstractVector{<:Integer}, b::Integer)
     return bits2unif(Float64, bits::AbstractVector{<:Integer}, b::Integer)
