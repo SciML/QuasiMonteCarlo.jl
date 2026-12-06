@@ -4,6 +4,7 @@ using Test
 using Statistics, LinearAlgebra, StatsBase, Random
 using Primes, Combinatorics, Distributions, IntervalArithmetic
 using HypothesisTests
+using Sobol: SobolSeq
 
 # struct InertSampler <: Random.AbstractRNG end
 # InertSampler(args...; kwargs...) = InertSampler()
@@ -256,6 +257,84 @@ end
         @test μ[i] ≈ 0.5 atol = 2 / n
         @test variance[i] ≈ 1 / 12 rtol = 2 / n
     end
+end
+
+@testset "DigitalNetSample" begin
+    d, m = 5, 8
+    n = 2^m
+    # Sobol.jl's direction integers satisfy m[j, k] < 2^k; left-align them in 32 bits.
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    net = QuasiMonteCarlo.sample(2n, d, DigitalNetSample(sobol))
+    words = QuasiMonteCarlo.sample(2n, d, DigitalNetSample(sobol), UInt32)
+    # SobolSample skips the first n - 1 points and runs in Gray-code order, so its n
+    # points are points n, ..., 2n - 1 of the digital sequence, at the Gray-code indices.
+    @test QuasiMonteCarlo.sample(n, d, SobolSample()) .* 2.0^32 ==
+        words[:, [(k ⊻ (k >> 1)) + 1 for k in n:(2n - 1)]]
+    # A float is the midpoint of the finest cell Float64 holds around its digits, so none is 0 or 1.
+    @test net == words ./ 2.0^32 .+ 2.0^-54
+    @test net[:, 1] == fill(2.0^-54, d)
+    @test all(0 .< QuasiMonteCarlo.sample(2n, d, DigitalNetSample(sobol), Float32) .< 1)
+
+    function stratified(points)
+        # Each coordinate puts exactly one point in each interval [k, k + 1) / n.
+        strata = 0:(size(points, 2) - 1)
+        return all(sort(floor.(Int, row .* size(points, 2))) == strata for row in eachrow(points))
+    end
+    @test stratified(net[:, 1:n])
+    owen = OwenScramble(base = 2, pad = 32, rng = MersenneTwister(1776))
+    scrambled = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = owen))
+    @test stratified(scrambled)
+    @test scrambled != net[:, 1:n]
+
+    # Float32 keeps only the bits it can hold, so an all-ones coordinate stays below 1.
+    @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(typemax(UInt64), 1, 1)), Float32) ==
+        [2.0f0^-25 prevfloat(1.0f0)]
+    @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(typemax(UInt64), 1, 1))) ==
+        [2.0^-54 prevfloat(1.0)]
+    # `Int128` keeps `2^53` from wrapping to 0 where `Int` is `Int32`.
+    @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(typemax(UInt64), 1, 1)), Rational{Int128}) ==
+        [1 // Int128(2)^54 (Int128(2)^53 - 1) // Int128(2)^53]
+
+    # LatNet Builder `-O net` output for the Joe-Kuo nets, cut to 3 dimensions and 5 columns.
+    latnet = """
+    # Parameters for a digital net in base 2
+    3    # s = 3 dimensions
+    5    # k = 5,  n = 2^5 = 32 points
+    31   # r = 31 binary output digits
+    # Columns of gen. matrices C_1,...,C_s, one matrix per line
+    1073741824 536870912 268435456 134217728 67108864
+    1073741824 1610612736 1342177280 2013265920 1140850688
+    1073741824 1610612736 805306368 1207959552 1946157056
+    """
+    # The 64-bit words of a file give the same floats as the 32-bit words of the same net.
+    @test QuasiMonteCarlo.sample(32, 3, DigitalNetSample(read_digital_net(IOBuffer(latnet)))) == net[1:3, 1:32]
+    # LDData's `dnet` format adds the base to the same layout.
+    dnet = "# dnet\n2    # base b = 2\n" * latnet
+    @test read_digital_net(IOBuffer(dnet)) == read_digital_net(IOBuffer(latnet))
+    # Blank lines before the `# dnet` header keep the base out of the dimension count.
+    @test size(read_digital_net(IOBuffer("\n  \n# dnet\n2\n1\n1\n1\n1\n"))) == (1, 1)
+    # Points that first differ at digit 53 stay distinct in Float64, as `bits2unif` keeps them.
+    pair = QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(0x0000000000000800, 1, 1); R = DigitalShift(base = 2, pad = 53)))
+    @test pair[1, 1] != pair[1, 2]
+    for word in (0x0000000000000800, 0xfffffffffffff800, typemax(UInt64), zero(UInt64)), T in (Float16, Float32, Float64, BigFloat), pad in (1, 11, 24, 53, 64)
+        @test QuasiMonteCarlo.decode_word(T, word, pad) == QuasiMonteCarlo.bits2unif(T, reverse(digits(word; base = 2, pad = 64))[1:pad], 2)
+    end
+    # The dimension check runs before an allocation of `d` words.
+    @test_throws ArgumentError QuasiMonteCarlo.sample(1, 10^15, DigitalNetSample(zeros(UInt64, 1, 1)))
+    @test_throws ArgumentError("only base-2 digital nets are supported, but the file has base 3") read_digital_net(IOBuffer(replace(dnet, "\n2 " => "\n3 ")))
+    @test_throws ArgumentError read_digital_net(IOBuffer(replace(latnet, "3    # s" => "4    # s")))
+    @test_throws ArgumentError read_digital_net(IOBuffer(replace(latnet, "5    # k" => "6    # k")))
+    # A column holds at most r binary digits, and r is 1 to 64.
+    @test read_digital_net(IOBuffer("1\n1\n2\n3\n")) == fill(0xc000000000000000, 1, 1)
+    @test_throws ArgumentError("a column of the generating matrices has more than r = 2 binary digits") read_digital_net(IOBuffer("1\n1\n2\n4\n"))
+    @test read_digital_net(IOBuffer("1\n1\n64\n$(typemax(UInt64))\n")) == fill(typemax(UInt64), 1, 1)
+    @test_throws ArgumentError read_digital_net(IOBuffer("1\n1\n0\n0\n"))
+    @test_throws ArgumentError read_digital_net(IOBuffer("1\n1\n65\n1\n"))
+
+    @test QuasiMonteCarlo.sample(64, 2, DigitalNetSample(sobol[:, 1:6])) == net[1:2, 1:64]
+    @test_throws ArgumentError QuasiMonteCarlo.sample(65, 2, DigitalNetSample(sobol[:, 1:6]))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d + 1, DigitalNetSample(sobol))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(-1, d, DigitalNetSample(sobol))
 end
 
 @testset "radical-inverse samplers count index digits exactly" begin
@@ -816,6 +895,193 @@ end
         tasks = [Threads.@spawn(scrambled_words(Scramble, sobol, seed)) for seed in 1:8]
         @test fetch.(tasks) == serial
     end
+end
+
+"""The first `dims` dimensions of `count` points of the net with `generating_matrices`, scrambled by `Scramble` seeded by `seed` over `pad` digits, as 32-bit digit words."""
+function scrambled_net_words(generating_matrices, Scramble, count, dims, seed, pad)
+    R = Scramble(base = 2, pad = pad, rng = Xoshiro(seed))
+    return QuasiMonteCarlo.sample(count, dims, DigitalNetSample(generating_matrices; R), UInt32)
+end
+
+@testset "$Scramble on a DigitalNetSample scrambles its generating matrices" for Scramble in (MatousekScramble, DigitalShift)
+    d, m = 4, 6
+    n = 2^m
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    plain = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32)
+    @test plain == UInt32.(floor.(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol)) .* 2.0^32))
+    words = scrambled_net_words(sobol, Scramble, n, d, 3, 32)
+    @test words != plain
+
+    # Scrambling the generating matrices is the scramble of the points, for the same draws:
+    # the same cells of `pad` digits. Floats are the cell midpoints, and words clear the digits after `pad`.
+    for pad in (32, 20, 5)
+        scramble() = Scramble(base = 2, pad = pad, rng = Xoshiro(3))
+        points = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = scramble()))
+        cells = floor.(randomize(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol)), scramble()) .* 2.0^pad)
+        @test points == (cells .+ 0.5) ./ 2.0^pad
+        @test scrambled_net_words(sobol, Scramble, n, d, 3, pad) == UInt32.(cells) .<< (32 - pad)
+        # A design matrix samples with the same draws, so it gives the same points.
+        @test first(QuasiMonteCarlo.DesignMatrix(n, d, DigitalNetSample(sobol), scramble(), 1)) == points
+    end
+    @test all(iszero, scrambled_net_words(sobol, Scramble, n, d, 3, 20) .& 0x00000fff)
+
+    # A longer sample keeps the points of a shorter one, and a wider one the dimensions of a narrower one.
+    @test scrambled_net_words(sobol, Scramble, 2n, d, 3, 32)[:, 1:37] == scrambled_net_words(sobol, Scramble, 37, d, 3, 32)
+    @test scrambled_net_words(sobol, Scramble, n, d, 3, 32)[1:2, :] == scrambled_net_words(sobol, Scramble, n, 2, 3, 32)
+
+    # The points are a shifted digital net: one point per elementary interval in the first two dimensions.
+    for first_digits in 0:m
+        @test box_counts(words[1:2, :], (first_digits, m - first_digits)) == ones(Int, n)
+    end
+
+    # The same draws on other threads give the same points.
+    tasks = [Threads.@spawn(scrambled_net_words(sobol, Scramble, n, d, seed, 32)) for seed in 1:8]
+    @test fetch.(tasks) == [scrambled_net_words(sobol, Scramble, n, d, seed, 32) for seed in 1:8]
+
+    # 33 digits do not fit the words of the matrices, and a net is base 2.
+    @test_throws ArgumentError scrambled_net_words(sobol, Scramble, n, d, 3, 33)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Scramble(base = 3, pad = 20)), UInt32)
+end
+
+@testset "digit words of a DigitalNetSample" begin
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt64) == UInt64.(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32)) .<< 32
+    @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt16) == UInt16.(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32) .>> 16)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Shift()), UInt32)
+end
+
+@testset "DigitalNetSample: concrete fields and inferred samples" begin
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    randomizations = (NoRand(), FixedDigitShift(zeros(UInt32, d), 8), OwenScramble(base = 2, pad = 8), MatousekScramble(base = 2, pad = 8), DigitalShift(base = 2, pad = 8), Shift())
+    for R in randomizations
+        net = DigitalNetSample(sobol; R)
+        @test isconcretetype(typeof(net))
+        @test all(isconcretetype, fieldtypes(typeof(net)))
+        for T in (Float32, Float64, UInt32)
+            R isa Shift && T <: Unsigned && continue
+            @test (@inferred QuasiMonteCarlo.sample(n, d, net, T)) isa Matrix{T}
+        end
+    end
+end
+
+@testset "OwenScramble on a DigitalNetSample scrambles the digits of its points" begin
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    for pad in (32, 20, 6)
+        owen() = OwenScramble(base = 2, pad = pad, rng = Xoshiro(3))
+        # The cells of `randomize` for the same draws: floats are their midpoints, and words clear the digits after `pad`.
+        cells = floor.(randomize(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol)), owen()) .* 2.0^pad)
+        @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = owen())) == (cells .+ 0.5) ./ 2.0^pad
+        @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = owen()), UInt32) == UInt32.(cells) .<< (32 - pad)
+    end
+    # One digit of a two-point net: the scrambled cells are [0, ½) and [½, 1), so the points are their midpoints.
+    one_digit = DigitalNetSample(fill(0x80000000, 1, 1); R = OwenScramble(base = 2, pad = 1, rng = Xoshiro(1)))
+    @test sort(vec(QuasiMonteCarlo.sample(2, 1, one_digit))) == [0.25, 0.75]
+    # Fewer digits than points: the scramble keeps one digit, so two points share each cell.
+    two_columns = DigitalNetSample(UInt32[0x80000000 0x40000000]; R = OwenScramble(base = 2, pad = 1, rng = Xoshiro(1)))
+    @test sort(vec(QuasiMonteCarlo.sample(4, 1, two_columns))) == [0.25, 0.25, 0.75, 0.75]
+    # Any number of points: the first n points of the net are in distinct cells of ⌈log₂ n⌉ digits.
+    for count in (1, 3, 5, 37)
+        points = QuasiMonteCarlo.sample(count, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 32, rng = Xoshiro(count))))
+        @test size(points) == (d, count)
+        @test all(allunique(floor.(row .* 2^ndigits(count - 1; base = 2))) for row in eachrow(points))
+    end
+    # A single point is uniform: its mean over 4000 seeds is within 4 standard errors of ½.
+    draws = [only(QuasiMonteCarlo.sample(1, 1, DigitalNetSample(sobol; R = OwenScramble(base = 2, rng = Xoshiro(seed))))) for seed in 1:4000]
+    @test abs(mean(draws) - 0.5) < 4 * sqrt(1 / 12 / length(draws))
+    @test all(0 .< QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 32)), Float16) .< 1)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2, pad = 33)))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 3, pad = 8)))
+end
+
+@testset "A DigitalNetSample design matrix of $Scramble samples as successive direct calls" for Scramble in (OwenScramble, MatousekScramble, DigitalShift)
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    scramble() = Scramble(base = 2, pad = 8, rng = Xoshiro(3))
+    for T in (Float16, Float32, Float64, UInt32)
+        # Each matrix is the next direct sample from an identically seeded RNG.
+        R = scramble()
+        direct = [QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R), T) for _ in 1:3]
+        @test allunique(direct)
+        @test collect(DesignMatrix(n, d, DigitalNetSample(sobol), scramble(), 3, T)) == direct
+        @test collect(DesignMatrix(n, d, DigitalNetSample(sobol; R = scramble()), 3, T)) == direct
+        @test generate_design_matrices(n, d, DigitalNetSample(sobol; R = scramble()), 3, T) == direct
+        @test eltype(DesignMatrix(n, d, DigitalNetSample(sobol), scramble(), 3, T)) == Matrix{T}
+    end
+    R = scramble()
+    @test collect(DesignMatrix(3, d, DigitalNetSample(sobol), scramble(), 2)) == [QuasiMonteCarlo.sample(3, d, DigitalNetSample(sobol; R)) for _ in 1:2]
+    # The iterator rejects what direct sampling rejects, when it is created.
+    for bad in (Scramble(base = 3, pad = 8), Scramble(base = 2, pad = 33))
+        @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = bad))
+        @test_throws ArgumentError DesignMatrix(n, d, DigitalNetSample(sobol), bad, 2)
+    end
+    @test_throws ArgumentError DesignMatrix(n, d + 1, DigitalNetSample(sobol), scramble(), 2)
+end
+
+@testset "DigitalNetSample: empty requests and invalid dimensions" begin
+    d = 4
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    scrambles = (NoRand(), OwenScramble(base = 2, pad = 8), MatousekScramble(base = 2, pad = 8), DigitalShift(base = 2, pad = 8))
+    for R in scrambles, T in (Float64, UInt32)
+        @test size(QuasiMonteCarlo.sample(0, 3, DigitalNetSample(sobol; R), T)) == (3, 0)
+        @test size(QuasiMonteCarlo.sample(UInt(0), 3, DigitalNetSample(sobol; R), T)) == (3, 0)
+        @test size(QuasiMonteCarlo.sample(4, 0, DigitalNetSample(sobol; R), T)) == (0, 4)
+    end
+    held = QuasiMonteCarlo.scramble_generators(sobol, 0, MatousekScramble(base = 2, pad = 8))
+    @test size(held.generating_matrices) == (0, 32)
+    @test held.R.words == UInt32[]
+    # An invalid dimension is rejected before the scramble draws from its RNG.
+    for bad_d in (-1, d + 1)
+        rng = Xoshiro(5)
+        @test_throws ArgumentError QuasiMonteCarlo.scramble_generators(sobol, bad_d, MatousekScramble(base = 2, pad = 8, rng = rng))
+        @test_throws ArgumentError QuasiMonteCarlo.sample(4, bad_d, DigitalNetSample(sobol; R = DigitalShift(base = 2, pad = 8, rng = rng)))
+        @test_throws ArgumentError QuasiMonteCarlo.sample(4, bad_d, DigitalNetSample(sobol))
+        @test rand(rng) == rand(Xoshiro(5))
+    end
+end
+
+@testset "scramble_generators of $Scramble samples the points of the scramble" for Scramble in (MatousekScramble, DigitalShift)
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    for pad in (32, 20)
+        direct = scrambled_net_words(sobol, Scramble, n, d, 3, pad)
+        held = QuasiMonteCarlo.scramble_generators(sobol, d, Scramble(base = 2, pad = pad, rng = Xoshiro(3)))
+        @test held.R isa FixedDigitShift
+        @test QuasiMonteCarlo.sample(n, d, held, UInt32) == direct
+        # A longer sample keeps a shorter one's points, and fewer dimensions the leading ones.
+        @test QuasiMonteCarlo.sample(2n, d, held, UInt32)[:, 1:n] == direct
+        @test QuasiMonteCarlo.sample(n, 2, held, UInt32) == direct[1:2, :]
+        # Floats are the midpoints of the cells of the `pad` leading digits, as the direct scramble gives.
+        @test QuasiMonteCarlo.sample(n, d, held, Float64) == (Float64.(direct .>> (32 - pad)) .+ 0.5) ./ 2.0^pad
+        @test QuasiMonteCarlo.sample(n, d, held, Float64) ==
+            QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Scramble(base = 2, pad = pad, rng = Xoshiro(3))))
+    end
+end
+
+@testset "FixedDigitShift on a DigitalNetSample" begin
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    shift = rand(Xoshiro(2), UInt32, d)
+    # It XORs the shift into every point and clears the digits after `pad`, the same on each call.
+    shifted = DigitalNetSample(sobol; R = FixedDigitShift(shift, 20))
+    words = QuasiMonteCarlo.sample(n, d, shifted, UInt32)
+    @test words == (QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32) .⊻ shift) .& 0xfffff000
+    @test QuasiMonteCarlo.sample(n, d, shifted, UInt32) == words
+    # Shift words of another width are left-aligned to the width of the matrices.
+    narrow = DigitalNetSample(sobol; R = FixedDigitShift(UInt16.(shift .>> 16), 16))
+    @test QuasiMonteCarlo.sample(n, d, narrow, UInt32) == (QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32) .⊻ shift) .& 0xffff0000
+    @test_throws ArgumentError("requested 4 dimensions, but the digit shift has 3 entries") QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = FixedDigitShift(shift[1:3], 32)), UInt32)
+    # The pad must fit both the shift words and the generating-matrix words.
+    @test_throws ArgumentError("pad = 33 digits do not fit in a 32-bit word") FixedDigitShift(shift, 33)
+    @test_throws ArgumentError FixedDigitShift(shift, 0)
+    @test_throws ArgumentError("pad = 40 digits do not fit in a 32-bit word") DigitalNetSample(sobol; R = FixedDigitShift(zeros(UInt64, d), 40))
+    # It draws nothing, so design matrices would repeat one point set.
+    held = QuasiMonteCarlo.scramble_generators(sobol, d, DigitalShift(base = 2, pad = 8))
+    @test_throws ArgumentError DesignMatrix(n, d, held, 2)
+    @test_throws ArgumentError generate_design_matrices(n, d, held, 2)
+    @test_throws ArgumentError DesignMatrix(n, d, DigitalNetSample(sobol), FixedDigitShift(shift, 8), 2)
 end
 
 """The digits `(M a + c) mod base` of each column `a` of `digits`, from scalar sums over the entries of `M`."""
