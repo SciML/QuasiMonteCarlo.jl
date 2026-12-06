@@ -1,8 +1,16 @@
 """
     GridSample(R::RandomizationMethod = NoRand()) <: DeterministicSamplingAlgorithm
+    GridSample(rng::AbstractRNG)
 
-A simple rectangular grid lattice. It samples from a regular grid in the unit
-box and optionally applies `R`.
+A tensor grid in the unit box. `sample(n, d, GridSample())` needs `n = m^d` points, with an
+integer `m`. It splits each axis into `m` equal cells and returns the centers of the `m^d`
+cells, so no coordinate is 0 or 1 before randomization. The first axis changes fastest:
+point `j`, counted from 0, lies in cell `digits(j; base = m)[i]` on axis `i`.
+
+`GridSample(rng)` is `GridSample(Shift(rng = rng))`. The shift moves the whole grid by one
+uniform vector, with wraparound: a Cranley–Patterson rotation. Each shifted point is uniform
+in the unit box, so the mean of `f` over a shifted grid is an unbiased estimate of its
+integral. After the shift, a coordinate can be 0.
 
 # Fields
 
@@ -11,20 +19,77 @@ box and optionally applies `R`.
 In more than 2 dimensions, grids have worse discrepancy than simple Monte Carlo. As a
 result, they should almost never be used for multivariate integration; their use is as
 a starting point for other algorithms.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> sample(4, 2, GridSample())
+2×4 Matrix{Float64}:
+ 0.25  0.75  0.25  0.75
+ 0.25  0.25  0.75  0.75
+
+julia> sample(5, 2, GridSample())
+ERROR: ArgumentError: GridSample needs n = m^d points: with d = 2, use 4 or 9 points, not 5
+[...]
+```
 """
-Base.@kwdef @concrete struct GridSample <: DeterministicSamplingAlgorithm
-    R::RandomizationMethod = NoRand()
+Base.@kwdef struct GridSample{RM <: RandomizationMethod} <: DeterministicSamplingAlgorithm
+    R::RM = NoRand()
 end
 
+GridSample(rng::AbstractRNG) = GridSample(Shift(; rng))
+
 function sample(n::Integer, d::Integer, S::GridSample, T = Float64)
-    samples = rand.(range.(zeros(T, d), ones(T, d); length = n + 1), Ref(n))
-    return randomize(mapreduce(permutedims, vcat, samples), S.R)
+    _check_sequence(n)
+    d > 0 || throw(ArgumentError("GridSample needs at least one dimension, got d = $d"))
+    cells = grid_cells(n, d)
+    centers = [cell_center(T, cell, cells) for cell in 0:(cells - 1)]
+    points = Matrix{eltype(centers)}(undef, d, cells^d)
+    for axis in 1:d
+        # Axis `axis` reads digit `axis` of the point index in base `cells`.
+        reshape(view(points, axis, :), cells^(axis - 1), cells, :) .= reshape(centers, 1, :, 1)
+    end
+    return randomize(points, S.R)
+end
+
+"""
+    grid_cells(n, d) -> Int
+
+Return the number `m` of cells per axis of a grid of `n = m^d` points.
+Throw an `ArgumentError` that names the nearest valid sizes when `n` is not a `d`-th power.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.grid_cells(64, 3)
+4
+```
+"""
+function grid_cells(n::Integer, d::Integer)
+    # The float root is near `m`; the exact checks correct it.
+    cells = max(big(1), round(BigInt, Float64(n)^(1 / d)))
+    while cells^d > n
+        cells -= 1
+    end
+    while (cells + 1)^d <= n
+        cells += 1
+    end
+    cells^d == n || throw(ArgumentError("GridSample needs n = m^d points: with d = $d, use $(cells^d) or $((cells + 1)^d) points, not $n"))
+    return Int(cells)
 end
 
 """
     LatticeRuleSample(R::RandomizationMethod = NoRand()) <: DeterministicSamplingAlgorithm
 
 Generate a point set using a rank-1 lattice rule.
+
+The first `n` points of the embedded lattice sequence lie on multiples of `1 / N`, with
+`N = nextpow(2, n)`. Each coordinate is the center of its cell of width `1 / N`, so no
+coordinate is 0 or 1. A float type converts the center as `QuasiMonteCarlo.cell_center` does.
 
 # Fields
 
@@ -47,7 +112,11 @@ Base.@kwdef @concrete struct LatticeRuleSample <: DeterministicSamplingAlgorithm
 end
 
 function sample(n::Integer, d::Integer, S::LatticeRuleSample, T = Float64)
-    lat = _lattice_rule(d)
-    result = reduce(hcat, lat[0:(n - 1)])
-    return randomize(T == Float64 ? result : T.(result), S.R)
+    lattice = _lattice_rule(d)
+    n <= length(lattice) || throw(ArgumentError("LatticeRuleSample holds at most $(length(lattice)) points in $d dimensions, but $n were requested"))
+    cells = nextpow(2, n)
+    # Point k is the 32-bit word `bitreverse(k) z` over 2^32, whose low bits below `cells` are zero.
+    unused = 32 - trailing_zeros(cells)
+    words = bitreverse.(UInt32.(0:(n - 1)))' .* lattice.z
+    return randomize(cell_center.(T, words .>> unused, cells), S.R)
 end

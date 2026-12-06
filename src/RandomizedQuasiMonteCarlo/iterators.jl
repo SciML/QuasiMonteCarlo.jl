@@ -171,7 +171,12 @@ function DesignMatrix(N, d, D::RandomSample, num_mats, T::DataType = Float64)
 end
 
 next!(DM::ScrambleDesignMat) = scramble!(DM.X, DM.random_bits, DM.bits, DM.R)
-next!(DM::ShiftDesignMat) = randomize!(DM.X, DM.R)
+"""
+    next!(DM::ShiftDesignMat)
+
+Shift the stored points again and return a copy, since `generate_design_matrices` collects the iterator.
+"""
+next!(DM::ShiftDesignMat) = copy(randomize!(DM.X, DM.R))
 next!(DM::DistributionDesignMat) = rand!(DM.D, DM.X)
 next!(DM::RandomDesignMat) = rand!(DM.rng, DM.X)
 
@@ -297,6 +302,8 @@ function generate_design_matrices(
     _check_sequence(n)
     lb, ub = collect(lb), collect(ub)
     _check_sequence(lb, ub, n)
+    # Integer bounds give float points, as in the bounds form of `sample`.
+    lb, ub = float.(lb), float.(ub)
 
     # Generate a vector of num_mats independent "randomized" version of the QMC sequence
     out = generate_design_matrices(n, length(lb), sampler, num_mats, eltype(lb))
@@ -324,6 +331,10 @@ function generate_design_matrices(
     @warn "The `generate_design_matrices(n, d, sampler, R = NoRand(), num_mats)` method does not produces true and independent QMC matrices, see [this doc warning](https://docs.sciml.ai/QuasiMonteCarlo/stable/design_matrix/) for more context.
     Prefer using randomization methods such as `R = Shift()`, `R = MatousekScrambling()`, etc., see [documentation](https://docs.sciml.ai/QuasiMonteCarlo/stable/randomization/)"
     return [out[(j * d + 1):((j + 1) * d), :] for j in 0:(num_mats - 1)]
+end
+
+function generate_design_matrices(n, d, sampler::GridSample, R::NoRand, num_mats::Integer, T::DataType = Float64)
+    throw(ArgumentError("an unrandomized grid is one fixed point set, so its design matrices would repeat it; use GridSample(rng) to shift each copy"))
 end
 
 function generate_design_matrices(
