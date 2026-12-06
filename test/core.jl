@@ -283,8 +283,8 @@ end
     @test_throws ArgumentError QuasiMonteCarlo.sample(d + 1, d, sampler)
     @test_throws ArgumentError QuasiMonteCarlo.sample(d^2 + 1, d, sampler)
     s = sortslices(QuasiMonteCarlo.sample(n, d, sampler); dims = 2)
-    # FaureSample() generates centered boxes, unlike DiceDesign
-    r = sortslices(include("shared/rfaure.jl")'; dims = 2) .+ inv(2base^(power + 1))
+    # FaureSample() generates centered boxes, unlike DiceDesign: n = base^power cells of width 1 / n.
+    r = sortslices(include("shared/rfaure.jl")'; dims = 2) .+ inv(2base^power)
 
     @test s isa Matrix
     @test size(s) == (d, n)
@@ -317,6 +317,29 @@ end
         s = QuasiMonteCarlo.sample(n, d, sampler)
         @test istmsnet(s; λ, t = 0, m = power, s = d, base)  # test 3d stratification of next 3 primes
     end
+end
+
+@testset "Faure nets put each point at the center of its cell" begin
+    # Float `log(5, 125)` exceeds 3, but the offset uses exact `nextpow`, so 125 points stay centered.
+    for (d, power) in ((1, 3), (3, 3), (5, 2), (5, 3), (7, 2))
+        base = nextprime(d)
+        n = base^power
+        points = QuasiMonteCarlo.sample(n, d, FaureSample())
+        # Each coordinate of a full net is a permutation of the n cell centers.
+        @test all(sort(row) ≈ ((0:(n - 1)) .+ 0.5) ./ n for row in eachrow(points))
+    end
+    # With λ < base copies of base^power, the cells have one more digit.
+    points = QuasiMonteCarlo.sample(2 * 3^2, 3, FaureSample())
+    @test points .* 3^3 .- 0.5 ≈ round.(points .* 3^3 .- 0.5)
+    # One point is the center of the single cell [0, 1).
+    @test QuasiMonteCarlo.sample(1, 3, FaureSample()) == fill(0.5, 3, 1)
+    # Exact cell indices keep a fine Float16 net distinct and inside (0, 1), where float digits round to 1.
+    for d in (1, 2)
+        points = QuasiMonteCarlo.sample(2048, d, FaureSample(), Float16)
+        @test all(allunique, eachrow(points))
+        @test all(0 .< points .< 1)
+    end
+    @test QuasiMonteCarlo.sample(4, 1, FaureSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
 end
 
 @testset "(Randomized) Halton Sequence" begin
@@ -366,6 +389,70 @@ end
         @test μ[i] ≈ 0.5 atol = 3 / n
         @test variance[i] ≈ 1 / 12 rtol = 3 / n
     end
+end
+
+@testset "deterministic samplers never return 0 or 1" begin
+    samplers = [FaureSample(), HaltonSample(), KroneckerSample(), LatticeRuleSample(), SobolSample()]
+    for sampler in samplers, T in (Float64, Float32), (count, dims) in ((4, 1), (16, 2), (125, 5))
+        points = QuasiMonteCarlo.sample(count, dims, sampler, T)
+        @test eltype(points) == T
+        @test all(0 .< points .< 1)
+    end
+end
+
+@testset "LatticeRuleSample puts each point at the center of its cell" begin
+    # The first lattice coordinate is the van der Corput sequence, so 8 points are the centers of 8 cells.
+    @test QuasiMonteCarlo.sample(8, 1, LatticeRuleSample()) == [1 9 5 13 3 11 7 15] ./ 16
+    # The exact words give the points of LatticeRules.jl, moved up by half a cell of width 1 / 64.
+    lattice = QuasiMonteCarlo._lattice_rule(3)
+    @test QuasiMonteCarlo.sample(64, 3, LatticeRuleSample()) == reduce(hcat, lattice[0:63]) .+ 1 / 128
+    # 37 points lie on multiples of 1 / 64, the next power of 2.
+    @test QuasiMonteCarlo.sample(37, 3, LatticeRuleSample()) == QuasiMonteCarlo.sample(64, 3, LatticeRuleSample())[:, 1:37]
+    @test QuasiMonteCarlo.sample(1, 2, LatticeRuleSample()) == fill(0.5, 2, 1)
+    # Exact cell indices keep 2048 Float16 points distinct.
+    points = QuasiMonteCarlo.sample(2048, 1, LatticeRuleSample(), Float16)
+    @test allunique(points)
+    @test all(0 .< points .< 1)
+    # Types other than floats take the exact center, and integers cannot hold it.
+    @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
+    @test_throws ArgumentError("points inside (0, 1) do not fit the integer type $Int") QuasiMonteCarlo.sample(1, 1, LatticeRuleSample(), Int)
+    @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), AbstractFloat) == [0.125 0.625 0.375 0.875]
+    # A float beyond the exponent range of Float64 converts the exact center.
+    setprecision(BigFloat, 2048) do
+        @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), BigFloat) == big.([1 5 3 7]) ./ 8
+    end
+    @test_throws ArgumentError QuasiMonteCarlo.sample(2^20 + 1, 2, LatticeRuleSample())
+end
+
+@testset "cell_center" begin
+    @test QuasiMonteCarlo.cell_center(Float64, 0, 1) == 0.5
+    # Both float paths, and the edge between them at 1024 cells, give the in-cell value nearest each center.
+    for cells in (1, 3, 7, 1000, 1023, 1024, 1025, 2047, 2048)
+        centers = [QuasiMonteCarlo.cell_center(Float16, index, cells) for index in 0:(cells - 1)]
+        @test allunique(centers)
+        exact(x) = Rational(Float64(x))
+        distance(x, index) = abs(exact(x) - (2index + 1) // 2cells)
+        in_cell(x, index) = index // cells <= exact(x) < (index + 1) // cells
+        @test all(in_cell(center, index) for (index, center) in zip(0:(cells - 1), centers))
+        neighbors = ((index, center, x) for (index, center) in zip(0:(cells - 1), centers) for x in (prevfloat(center), nextfloat(center)))
+        @test all(distance(center, index) <= distance(x, index) for (index, center, x) in neighbors if in_cell(x, index))
+    end
+    @test QuasiMonteCarlo.cell_center(Rational{Int}, 1, 4) == 3 // 8
+    # Each of the 2048 cells holds a Float16 value, so the centers stay distinct and inside (0, 1).
+    centers = [QuasiMonteCarlo.cell_center(Float16, index, 2048) for index in 0:2047]
+    @test allunique(centers)
+    @test all(0 .< centers .< 1)
+    # Cells finer than Float16 share values, which stay inside (0, 1).
+    @test QuasiMonteCarlo.cell_center(Float16, 2048, 2049) == prevfloat(Float16(1))
+    @test QuasiMonteCarlo.cell_center(Float16, 0, 2^30) == nextfloat(Float16(0))
+    @test QuasiMonteCarlo.cell_center(Float16, 2^29, 2^30) == Float16(0.5)
+    @test QuasiMonteCarlo.cell_center(Float32, 3 * Int64(2)^30, Int64(2)^32) == 0.75f0
+    # `2 cells` overflows a 32-bit integer here, and `index + 1` wraps a 32-bit word.
+    @test QuasiMonteCarlo.cell_center(Float64, Int32(0), Int32(2)^30) == 2.0^-31
+    @test QuasiMonteCarlo.cell_center(Float64, typemax(UInt32), Int64(2)^32) == 1 - 2.0^-33
+    @test QuasiMonteCarlo.cell_center(Float64, Int64(2)^60 - 1, Int64(2)^60) == prevfloat(1.0)
+    @test_throws DomainError QuasiMonteCarlo.cell_center(Float64, 4, 4)
+    @test_throws DomainError QuasiMonteCarlo.cell_center(Rational{Int}, -1, 4)
 end
 
 @testset "Kronecker" begin
