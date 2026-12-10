@@ -39,10 +39,13 @@ The scramble methods implementer are
 """
 abstract type ScrambleMethod <: RandomizationMethod end
 
-function randomize(x, R::ScrambleMethod)
-    random_x = permutedims(copy(x))
-    randomize!(random_x, permutedims(x), R)
-    return permutedims(random_x)
+randomize(points::Any, R::ScrambleMethod) = randomize_scramble(points, R)
+
+"""Randomize points using the transposed in-place interface unless a packed method applies."""
+function randomize_scramble(points::Any, R::ScrambleMethod)
+    random_points = permutedims(copy(points))
+    randomize!(random_points, permutedims(points), R)
+    return permutedims(random_points)
 end
 
 function randomize!(
@@ -136,6 +139,7 @@ A composite `base` keeps the nested bijection, but this pair law does not hold.
 These laws treat the node hashes as independent uniform draws.
 One 64-bit seed selects the scramble, so at most `2^64` scrambles occur, as for any 64-bit random generator.
 The cost is `O(pad)` hashes per coordinate.
+With a built-in fixed-width integer base of 2 and `pad ≤ 64`, `randomize` packs `Float16`, `Float32`, and `Float64` inputs.
 
 References: Owen, A. B. (1995). Randomly permuted (t, m, s)-nets and (t, s)-sequences. In Monte Carlo and Quasi-Monte Carlo Methods in Scientific Computing: Proceedings of a conference at the University of Nevada, Las Vegas, Nevada, USA, June 23–25, 1994 (pp. 299-317). Springer New York.
 Burley, B. (2020). Practical Hash-based Owen Scrambling. Journal of Computer Graphics Techniques, 9(4), 1-20.
@@ -342,6 +346,267 @@ function randomize_bits!(
                 digit = origin_bits[k, point, dimension]
                 random_bits[k, point, dimension] = T(permute_digit(node, UInt64(digit), base))
                 node = child_node(node, digit)
+            end
+        end
+    end
+    return random_bits
+end
+
+"""
+    nested_word(word::UInt64, root::UInt64, pad::Integer) -> UInt64
+
+Return `OwenScramble`'s base-2 scramble of the leading `pad` digits of the left-aligned `word`.
+`root` is the digit tree's root hash for the coordinate. The digits after `pad` are cleared.
+
+# Examples
+
+```jldoctest
+julia> QuasiMonteCarlo.nested_word(0x0000000000000000, QuasiMonteCarlo.root_node(UInt64(0), 1), 4)
+0x7000000000000000
+```
+"""
+@inline function nested_word(word::UInt64, root::UInt64, pad::Integer)
+    node, flips = root, zero(UInt64)
+    for k in 1:pad
+        flips |= (node >> 63) << (64 - k)
+        node = child_node(node, (word >> (64 - k)) & 1)
+    end
+    return (word ⊻ flips) & ~(typemax(UInt64) >> pad)
+end
+
+"""
+    word_midpoint(::Type{T}, word::Unsigned, pad::Integer) -> T
+
+Return `bits2unif(T, digits, 2)` for the leading `pad` binary digits of the left-aligned `word`.
+
+# Examples
+
+```jldoctest
+julia> QuasiMonteCarlo.word_midpoint(Float64, 0x80000000, 1)
+0.75
+```
+"""
+@inline function word_midpoint(::Type{T}, word::U, pad::Integer) where {T <: Base.IEEEFloat, U <: Unsigned}
+    kept = Int(min(pad, precision(T)))
+    index = word >> (8 * sizeof(U) - kept)
+    # `T` holds the midpoint of a cell below 1/2. Above, a cell of full precision holds its lower end alone.
+    half_cell = ifelse(index < one(UInt64) << (precision(T) - 1), inv(T(2)), zero(T))
+    return (T(index) + half_cell) * inv(T(one(UInt64) << kept))
+end
+
+"""Pack one binary coordinate, scramble its word, and return the coordinate in its input type."""
+@inline function scramble_coordinate(
+        coordinate::T, scale::Base.IEEEFloat, root::UInt64, pad::Integer,
+        ::Type{U}, scramble_word::F
+    ) where {T <: Base.IEEEFloat, U <: Unsigned, F}
+    word = unsafe_trunc(U, coordinate * scale) << (8 * sizeof(U) - pad)
+    return word_midpoint(T, scramble_word(word, root, pad), pad)
+end
+
+"""
+    randomize_words!(random_points, points, R::ScrambleMethod, ::Type{U}, scramble_word)
+
+Scramble the base-2 points of `points`, one coordinate per column, as left-aligned words of type `U`.
+`scramble_word(word, root, R.pad)` scrambles one word under the coordinate's `root_node`.
+`points` must lie in `[0, 1)`.
+"""
+function randomize_words!(
+        random_points::AbstractMatrix{T}, points::AbstractMatrix{T}, R::ScrambleMethod,
+        ::Type{U}, scramble_word::F
+    ) where {T <: Base.IEEEFloat, U <: Unsigned, F}
+    @assert size(points) == size(random_points)
+    seed = rand(R.rng, UInt64)
+    pad = Int(R.pad)
+    scale = ldexp(one(promote_type(T, Float32)), pad)
+    source_points = Base.mightalias(random_points, points) ? copy(points) : points
+    for (dimension, (column, random_column)) in enumerate(zip(eachcol(source_points), eachcol(random_points)))
+        root = root_node(seed, dimension)
+        @inbounds @simd for point in eachindex(column, random_column)
+            random_column[point] = scramble_coordinate(column[point], scale, root, pad, U, scramble_word)
+        end
+    end
+    return
+end
+
+"""
+    scramble_columns(points, R::ScrambleMethod, ::Type{U}, scramble_word)
+
+`randomize_words!` for a `d × n` matrix, one point per column, so that `randomize` does not transpose.
+"""
+function scramble_columns(
+        points::AbstractMatrix{T}, R::ScrambleMethod, ::Type{U}, scramble_word::F
+    ) where {T <: Base.IEEEFloat, U <: Unsigned, F}
+    random_points = similar(points, axes(points))
+    Base.require_one_based_indexing(random_points, points)
+    seed = rand(R.rng, UInt64)
+    isempty(points) && return random_points
+    pad = Int(R.pad)
+    scale = ldexp(one(promote_type(T, Float32)), pad)
+    roots = [root_node(seed, dimension) for dimension in axes(points, 1)]
+    for point in axes(points, 2)
+        @inbounds @simd for dimension in axes(points, 1)
+            random_points[dimension, point] = scramble_coordinate(points[dimension, point], scale, roots[dimension], pad, U, scramble_word)
+        end
+    end
+    return random_points
+end
+
+"""Return whether `point` lies in `[0, 1)`."""
+in_unit_interval(point::Real) = 0 <= point < 1
+
+"""Whether `OwenScramble` `R` can scramble `points` as packed words."""
+function packs(points::AbstractMatrix{<:Base.IEEEFloat}, R::OwenScramble)
+    return R.base isa Base.BitInteger && R.base == 2 && 0 <= R.pad <= 64 && all(in_unit_interval, points)
+end
+
+function randomize_scramble(points::AbstractMatrix{T}, R::OwenScramble) where {T <: Base.IEEEFloat}
+    if Base.has_offset_axes(points) || !packs(points, R)
+        return invoke(randomize_scramble, Tuple{Any, ScrambleMethod}, points, R)
+    end
+    return scramble_columns(points, R, UInt64, nested_word)
+end
+
+"""
+    randomize!(random_points, points, R::OwenScramble)
+
+Pack IEEE float points for fixed-width base-2 scrambles with up to 64 digits.
+Use the generic digit conversion for other inputs.
+"""
+function randomize!(
+        random_points::AbstractMatrix{T},
+        points::AbstractMatrix{T}, R::OwenScramble
+    ) where {T <: Base.IEEEFloat}
+    if !packs(points, R)
+        return invoke(randomize!, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, ScrambleMethod}, random_points, points, R)
+    end
+    return randomize_words!(random_points, points, R, UInt64, nested_word)
+end
+
+"""
+    LaineKarrasScramble(; base::Integer, pad = 32, rng = Random.TaskLocalRNG()) <: ScrambleMethod
+
+Fast hashed Owen-type scramble of base-2 nets, by the Laine-Karras permutation (Burley 2020).
+Pass coordinates in `[0, 1)`.
+
+# Fields
+
+- `base::Integer`: Must be 2.
+- `pad::Integer = 32`: Number of binary digits scrambled in each coordinate, in `0:32`.
+- `rng::AbstractRNG = Random.TaskLocalRNG()`: Random-number generator from which each
+  `randomize` call draws one 64-bit seed.
+
+Each coordinate uses a digital shift and a 32-bit Laine-Karras permutation with Vegdahl's constants.
+The permutation preserves common digit prefixes.
+It preserves a `(t, m, s)`-net when each output coordinate retains at least `m - t` digits.
+The scramble of a point depends only on the point and the seed, as for [`OwenScramble`](@ref).
+
+For a uniform 64-bit seed, each coordinate's retained cell is uniform on its finite grid.
+Floating-point output can retain fewer than `pad` digits.
+An average over the finite grid can differ from the continuous integral.
+The coordinates share one seed, which can limit the joint distribution of a point across dimensions.
+The joint distribution of pairs of points and the estimator variance can differ from those of ideal Owen scrambling.
+The packed permutation uses a fixed number of operations per coordinate.
+Digit conversion for other point types and for design matrices scales with `pad`.
+
+References: Burley, B. (2020). Practical Hash-based Owen Scrambling. Journal of Computer Graphics Techniques, 9(4), 1-20.
+Vegdahl, N. (2021). Building an Improved Hash. https://psychopath.io/post/2021_01_30_building_a_better_lk_hash
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo, Random
+
+julia> points = sample(8, 2, SobolSample());
+
+julia> scrambled = randomize(points, LaineKarrasScramble(base = 2, rng = Xoshiro(1)));
+
+julia> sort(floor.(Int, 8 .* scrambled[1, :])) == 0:7
+true
+```
+"""
+Base.@kwdef struct LaineKarrasScramble{I <: Integer} <: ScrambleMethod
+    base::I
+    pad::I = 32
+    rng::AbstractRNG = Random.TaskLocalRNG()
+    function LaineKarrasScramble{I}(base::Integer, pad::Integer, rng::AbstractRNG) where {I <: Integer}
+        base == 2 || throw(ArgumentError("LaineKarrasScramble scrambles base 2, got base $base"))
+        0 <= pad <= 32 || throw(ArgumentError("LaineKarrasScramble scrambles 0 to 32 digits, got pad = $pad"))
+        return new{I}(base, pad, rng)
+    end
+end
+
+function LaineKarrasScramble(base::Integer, pad::Integer, rng::AbstractRNG)
+    return LaineKarrasScramble{promote_type(typeof(base), typeof(pad))}(base, pad, rng)
+end
+
+"""
+    laine_karras_word(word::UInt32, root::UInt64, pad::Integer) -> UInt32
+
+Return the `LaineKarrasScramble` of the left-aligned `word`, with the digits after `pad` cleared.
+The high half of `root` is the digit shift and the low half seeds the permutation.
+
+# Examples
+
+```jldoctest
+julia> allunique(QuasiMonteCarlo.laine_karras_word(UInt32(k) << 24, UInt64(7), 8) for k in 0:255)
+true
+```
+"""
+@inline function laine_karras_word(word::UInt32, root::UInt64, pad::Integer)
+    seed, shift = root % UInt32, (root >> 32) % UInt32
+    # Reversed, so that products and sums carry from a digit to the digits below it.
+    bits = bitreverse(word ⊻ shift)
+    bits ⊻= bits * 0x3d20adea
+    bits += seed
+    bits *= (seed >> 16) | 0x00000001
+    bits ⊻= bits * 0x05526c56
+    bits ⊻= bits * 0x53a22864
+    return bitreverse(bits) & ~(typemax(UInt32) >> pad)
+end
+
+"""Throw a `DomainError` when a Laine-Karras input lies outside `[0, 1)`."""
+function check_laine_karras_points(points::AbstractMatrix{<:Real})
+    invalid_point = findfirst(!in_unit_interval, points)
+    isnothing(invalid_point) || throw(DomainError(points[invalid_point], "LaineKarrasScramble needs coordinates in [0, 1)"))
+    return nothing
+end
+
+function randomize!(
+        random_points::AbstractMatrix{T},
+        points::AbstractMatrix{T}, R::LaineKarrasScramble
+    ) where {T <: Real}
+    check_laine_karras_points(points)
+    if T <: Base.IEEEFloat && R.base isa Base.BitInteger
+        return randomize_words!(random_points, points, R, UInt32, laine_karras_word)
+    end
+    return invoke(randomize!, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, ScrambleMethod}, random_points, points, R)
+end
+
+function randomize_scramble(points::AbstractMatrix{T}, R::LaineKarrasScramble) where {T <: Base.IEEEFloat}
+    if Base.has_offset_axes(points) || !(R.base isa Base.BitInteger)
+        return invoke(randomize_scramble, Tuple{Any, ScrambleMethod}, points, R)
+    end
+    check_laine_karras_points(points)
+    return scramble_columns(points, R, UInt32, laine_karras_word)
+end
+
+function randomize_bits!(
+        random_bits::AbstractArray{T, 3},
+        origin_bits::AbstractArray{T, 3},
+        R::LaineKarrasScramble
+    ) where {T <: Integer}
+    size(random_bits) == size(origin_bits) || throw(DimensionMismatch("origin and destination must have the same size"))
+    pad, n, d = size(origin_bits)
+    pad == R.pad || throw(DimensionMismatch("LaineKarrasScramble needs $(R.pad) digits, got $pad"))
+    seed = rand(R.rng, UInt64)
+    for dimension in 1:d
+        root = root_node(seed, dimension)
+        for point in 1:n
+            digits = view(origin_bits, :, point, dimension)
+            all(digit -> 0 <= digit <= 1, digits) || throw(DomainError(digits, "base-2 digits must be 0 or 1"))
+            word = laine_karras_word(digits_to_word(UInt32, digits), root, pad)
+            for k in 1:pad
+                random_bits[k, point, dimension] = T((word >> (32 - k)) & 0x00000001)
             end
         end
     end
