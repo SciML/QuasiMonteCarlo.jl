@@ -87,6 +87,12 @@ MatousekScramble
 OwenScramble
 ```
 
+  - `LaineKarrasScramble` is a fast hashed Owen-type scramble for base 2. It preserves net properties at sufficient digit depth. See its docstring for the finite-grid limits.
+
+```@docs
+LaineKarrasScramble
+```
+
 ## Other methods
 
 `Shift(rng)` a.k.a. Cranley-Patterson Rotation. It is by far the fastest method; it is used in `LatticeRuleScramble` for example.

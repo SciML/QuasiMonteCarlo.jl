@@ -26,6 +26,7 @@ end
     @test QuasiMonteCarlo.mix64(0x01 - QuasiMonteCarlo.GOLDEN_GAMMA) == 0x3c02aa47758292bd
     @test QuasiMonteCarlo.node_shift(UInt64(0), 3) == 0
     @test QuasiMonteCarlo.node_shift(typemax(UInt64), 3) == 2
+    @test QuasiMonteCarlo.nested_word(UInt64(0), QuasiMonteCarlo.root_node(UInt64(0), 1), Int32(4)) == 0x7000000000000000
     # The gap between sibling hashes must depend on the parent; a hash linear in its key fails this.
     parents = rand(Xoshiro(1), UInt64, 1000)
     @test allunique(QuasiMonteCarlo.child_node(parent, 1) - QuasiMonteCarlo.child_node(parent, 0) for parent in parents)
