@@ -352,6 +352,12 @@ function randomize_bits!(
     return random_bits
 end
 
+"""The float types with a packed scramble."""
+const MachineFloat = Union{Float16, Float32, Float64}
+
+"""The integer types of a `base` with a packed scramble."""
+const MachineInteger = Union{Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128}
+
 """
     nested_word(word::UInt64, root::UInt64, pad::Integer) -> UInt64
 
@@ -386,7 +392,7 @@ julia> QuasiMonteCarlo.word_midpoint(Float64, 0x80000000, 1)
 0.75
 ```
 """
-@inline function word_midpoint(::Type{T}, word::U, pad::Integer) where {T <: Base.IEEEFloat, U <: Unsigned}
+@inline function word_midpoint(::Type{T}, word::U, pad::Integer) where {T <: MachineFloat, U <: Unsigned}
     kept = Int(min(pad, precision(T)))
     index = word >> (8 * sizeof(U) - kept)
     # `T` holds the midpoint of a cell below 1/2. Above, a cell of full precision holds its lower end alone.
@@ -396,9 +402,9 @@ end
 
 """Pack one binary coordinate, scramble its word, and return the coordinate in its input type."""
 @inline function scramble_coordinate(
-        coordinate::T, scale::Base.IEEEFloat, root::UInt64, pad::Integer,
+        coordinate::T, scale::MachineFloat, root::UInt64, pad::Integer,
         ::Type{U}, scramble_word::F
-    ) where {T <: Base.IEEEFloat, U <: Unsigned, F}
+    ) where {T <: MachineFloat, U <: Unsigned, F}
     word = unsafe_trunc(U, coordinate * scale) << (8 * sizeof(U) - pad)
     return word_midpoint(T, scramble_word(word, root, pad), pad)
 end
@@ -413,12 +419,13 @@ Scramble the base-2 points of `points`, one coordinate per column, as left-align
 function randomize_words!(
         random_points::AbstractMatrix{T}, points::AbstractMatrix{T}, R::ScrambleMethod,
         ::Type{U}, scramble_word::F
-    ) where {T <: Base.IEEEFloat, U <: Unsigned, F}
+    ) where {T <: MachineFloat, U <: Unsigned, F}
     @assert size(points) == size(random_points)
     seed = rand(R.rng, UInt64)
     pad = Int(R.pad)
     scale = ldexp(one(promote_type(T, Float32)), pad)
-    source_points = Base.mightalias(random_points, points) ? copy(points) : points
+    # The two matrices may overlap.
+    source_points = copy(points)
     for (dimension, (column, random_column)) in enumerate(zip(eachcol(source_points), eachcol(random_points)))
         root = root_node(seed, dimension)
         @inbounds @simd for point in eachindex(column, random_column)
@@ -435,7 +442,7 @@ end
 """
 function scramble_columns(
         points::AbstractMatrix{T}, R::ScrambleMethod, ::Type{U}, scramble_word::F
-    ) where {T <: Base.IEEEFloat, U <: Unsigned, F}
+    ) where {T <: MachineFloat, U <: Unsigned, F}
     random_points = similar(points, axes(points))
     Base.require_one_based_indexing(random_points, points)
     seed = rand(R.rng, UInt64)
@@ -455,11 +462,11 @@ end
 in_unit_interval(point::Real) = 0 <= point < 1
 
 """Whether `OwenScramble` `R` can scramble `points` as packed words."""
-function packs(points::AbstractMatrix{<:Base.IEEEFloat}, R::OwenScramble)
-    return R.base isa Base.BitInteger && R.base == 2 && 0 <= R.pad <= 64 && all(in_unit_interval, points)
+function packs(points::AbstractMatrix{<:MachineFloat}, R::OwenScramble)
+    return R.base isa MachineInteger && R.base == 2 && 0 <= R.pad <= 64 && all(in_unit_interval, points)
 end
 
-function randomize_scramble(points::AbstractMatrix{T}, R::OwenScramble) where {T <: Base.IEEEFloat}
+function randomize_scramble(points::AbstractMatrix{T}, R::OwenScramble) where {T <: MachineFloat}
     if Base.has_offset_axes(points) || !packs(points, R)
         return invoke(randomize_scramble, Tuple{Any, ScrambleMethod}, points, R)
     end
@@ -475,7 +482,7 @@ Use the generic digit conversion for other inputs.
 function randomize!(
         random_points::AbstractMatrix{T},
         points::AbstractMatrix{T}, R::OwenScramble
-    ) where {T <: Base.IEEEFloat}
+    ) where {T <: MachineFloat}
     if !packs(points, R)
         return invoke(randomize!, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, ScrambleMethod}, random_points, points, R)
     end
@@ -576,14 +583,14 @@ function randomize!(
         points::AbstractMatrix{T}, R::LaineKarrasScramble
     ) where {T <: Real}
     check_laine_karras_points(points)
-    if T <: Base.IEEEFloat && R.base isa Base.BitInteger
+    if T <: MachineFloat && R.base isa MachineInteger
         return randomize_words!(random_points, points, R, UInt32, laine_karras_word)
     end
     return invoke(randomize!, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, ScrambleMethod}, random_points, points, R)
 end
 
-function randomize_scramble(points::AbstractMatrix{T}, R::LaineKarrasScramble) where {T <: Base.IEEEFloat}
-    if Base.has_offset_axes(points) || !(R.base isa Base.BitInteger)
+function randomize_scramble(points::AbstractMatrix{T}, R::LaineKarrasScramble) where {T <: MachineFloat}
+    if Base.has_offset_axes(points) || !(R.base isa MachineInteger)
         return invoke(randomize_scramble, Tuple{Any, ScrambleMethod}, points, R)
     end
     check_laine_karras_points(points)
