@@ -4,7 +4,6 @@ using Test
 using Statistics, LinearAlgebra, StatsBase, Random
 using Primes, Combinatorics, Distributions, IntervalArithmetic
 using HypothesisTests
-using Sobol: SobolSeq
 
 # struct InertSampler <: Random.AbstractRNG end
 # InertSampler(args...; kwargs...) = InertSampler()
@@ -259,15 +258,66 @@ end
     end
 end
 
+"""
+    sobol_direction_integers(coefficients, starts) -> Vector{UInt32}
+
+The direction integers `m_1, ..., m_32` of a Sobol dimension. Its primitive polynomial is
+`x^s + a_1 x^(s-1) + ... + a_(s-1) x + 1` with `coefficients = [a_1, ..., a_(s-1)]`, and
+`starts = [m_1, ..., m_s]`. Sobol's recurrence gives the rest:
+`m_k = 2 a_1 m_(k-1) ⊻ 4 a_2 m_(k-2) ⊻ ... ⊻ 2^s m_(k-s) ⊻ m_(k-s)`.
+"""
+function sobol_direction_integers(coefficients::Vector{Int}, starts::Vector{Int})
+    m, s = UInt32.(starts), length(starts)
+    for k in (s + 1):32
+        next = m[k - s] ⊻ (m[k - s] << s)
+        for (i, a) in enumerate(coefficients)
+            next ⊻= UInt32(a) * (m[k - i] << i)
+        end
+        push!(m, next)
+    end
+    return m
+end
+
+"""
+    sobol_direction_words(d) -> Matrix{UInt32}
+
+The left-aligned direction words of the first `d ≤ 5` dimensions of the Sobol sequence, as
+generating matrices for `DigitalNetSample`. Entry `[j, k]` is `m_k << (32 - k)`, where
+`m_k < 2^k` is direction integer `k` of dimension `j`. Dimension 1 has `m_k = 1`. The
+polynomials and starting values of dimensions 2 to 5 are those of Joe and Kuo (2008).
+"""
+function sobol_direction_words(d::Integer)
+    polynomials = [
+        ([], [1]),  # x + 1
+        ([1], [1, 3]),  # x² + x + 1
+        ([0, 1], [1, 3, 1]),  # x³ + x + 1
+        ([1, 0], [1, 1, 1]),  # x³ + x² + 1
+    ]
+    integers = [[ones(UInt32, 32)]; [sobol_direction_integers(Int.(a), s) for (a, s) in polynomials]]
+    return stack(integers[1:d]; dims = 1) .<< (32 .- (1:32)')
+end
+
+@testset "Sobol direction words" begin
+    words = sobol_direction_words(5)
+    @test size(words) == (5, 32)
+    # Dimension 1 is the van der Corput sequence, so its generating matrix is the identity.
+    @test words[1, :] == [UInt32(1) << (32 - k) for k in 1:32]
+    # Dimension 2 has m_k = (1 + x)^(k - 1) over GF(2), so its generating matrix is Pascal's triangle mod 2.
+    @test words[2, :] == [sum(UInt32(1) << (32 - r) for r in 1:k if isodd(binomial(k - 1, r - 1))) for k in 1:32]
+    # Each direction integer is odd, so every generating matrix has a unit diagonal.
+    @test all(isone((words[j, k] >> (32 - k)) & 1) for j in 1:5, k in 1:32)
+    # The testset "DigitalNetSample" checks all five dimensions against the public SobolSample.
+end
+
 @testset "DigitalNetSample" begin
     d, m = 5, 8
     n = 2^m
-    # Sobol.jl's direction integers satisfy m[j, k] < 2^k; left-align them in 32 bits.
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     net = QuasiMonteCarlo.sample(2n, d, DigitalNetSample(sobol))
     words = QuasiMonteCarlo.sample(2n, d, DigitalNetSample(sobol), UInt32)
     # SobolSample skips the first n - 1 points and runs in Gray-code order, so its n
     # points are points n, ..., 2n - 1 of the digital sequence, at the Gray-code indices.
+    # This checks the direction words of all five dimensions against Sobol.jl.
     @test QuasiMonteCarlo.sample(n, d, SobolSample()) .* 2.0^32 ==
         words[:, [(k ⊻ (k >> 1)) + 1 for k in n:(2n - 1)]]
     # A float is the midpoint of the finest cell Float64 holds around its digits, so none is 0 or 1.
@@ -906,7 +956,7 @@ end
 @testset "$Scramble on a DigitalNetSample scrambles its generating matrices" for Scramble in (MatousekScramble, DigitalShift)
     d, m = 4, 6
     n = 2^m
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     plain = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32)
     @test plain == UInt32.(floor.(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol)) .* 2.0^32))
     words = scrambled_net_words(sobol, Scramble, n, d, 3, 32)
@@ -945,7 +995,7 @@ end
 
 @testset "digit words of a DigitalNetSample" begin
     d, n = 4, 64
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt64) == UInt64.(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32)) .<< 32
     @test QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt16) == UInt16.(QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32) .>> 16)
     @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Shift()), UInt32)
@@ -953,7 +1003,7 @@ end
 
 @testset "Shift on a DigitalNetSample is randomize of the unshifted floats" begin
     d, n = 4, 64
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     # Shift is not digit-level, so it follows the output contract of `randomize`.
     for T in (Float16, Float32, Float64)
         shifted = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Shift(rng = Xoshiro(2))), T)
@@ -965,7 +1015,7 @@ end
 
 @testset "DigitalNetSample: concrete fields and inferred samples" begin
     d, n = 4, 64
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     randomizations = (NoRand(), FixedDigitShift(zeros(UInt32, d), 8), OwenScramble(base = 2, pad = 8), MatousekScramble(base = 2, pad = 8), DigitalShift(base = 2, pad = 8), Shift())
     for R in randomizations
         net = DigitalNetSample(sobol; R)
@@ -980,7 +1030,7 @@ end
 
 @testset "OwenScramble on a DigitalNetSample scrambles the digits of its points" begin
     d, n = 4, 64
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     for pad in (32, 20, 6)
         owen() = OwenScramble(base = 2, pad = pad, rng = Xoshiro(3))
         # The cells of `randomize` for the same draws: floats are their midpoints, and words clear the digits after `pad`.
@@ -1010,7 +1060,7 @@ end
 
 @testset "A DigitalNetSample design matrix of $Scramble samples as successive direct calls" for Scramble in (OwenScramble, MatousekScramble, DigitalShift)
     d, n = 4, 64
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     scramble() = Scramble(base = 2, pad = 8, rng = Xoshiro(3))
     for T in (Float16, Float32, Float64, UInt32)
         # Each matrix is the next direct sample from an identically seeded RNG.
@@ -1061,7 +1111,7 @@ end
 
 @testset "DigitalNetSample: empty requests and invalid dimensions" begin
     d = 4
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     scrambles = (NoRand(), OwenScramble(base = 2, pad = 8), MatousekScramble(base = 2, pad = 8), DigitalShift(base = 2, pad = 8))
     for R in scrambles, T in (Float64, UInt32)
         @test size(QuasiMonteCarlo.sample(0, 3, DigitalNetSample(sobol; R), T)) == (3, 0)
@@ -1083,7 +1133,7 @@ end
 
 @testset "scramble_generators of $Scramble samples the points of the scramble" for Scramble in (MatousekScramble, DigitalShift)
     d, n = 4, 64
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     for pad in (32, 20)
         direct = scrambled_net_words(sobol, Scramble, n, d, 3, pad)
         held = QuasiMonteCarlo.scramble_generators(sobol, d, Scramble(base = 2, pad = pad, rng = Xoshiro(3)))
@@ -1101,7 +1151,7 @@ end
 
 @testset "FixedDigitShift on a DigitalNetSample" begin
     d, n = 4, 64
-    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    sobol = sobol_direction_words(d)
     shift = rand(Xoshiro(2), UInt32, d)
     # It XORs the shift into every point and clears the digits after `pad`, the same on each call.
     shifted = DigitalNetSample(sobol; R = FixedDigitShift(shift, 20))
