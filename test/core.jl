@@ -389,6 +389,22 @@ end
         @test all(0 .< points .< 1)
     end
     @test QuasiMonteCarlo.sample(4, 1, FaureSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
+    # A complex type takes each center in its real type, with a zero imaginary part.
+    points = QuasiMonteCarlo.sample(4, 2, FaureSample(), ComplexF64)
+    @test eltype(points) == ComplexF64
+    @test all(iszero ∘ imag, points)
+    @test all(sort(real.(row)) == [1, 3, 5, 7] ./ 8 for row in eachrow(points))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(4, 2, FaureSample(), Complex{Int})
+    # At two bits, the center 7//18 of cell 3 of 9 lies nearer 3//8 than 1//2.
+    # Each coordinate must be the two-bit value nearest its exact center.
+    setprecision(BigFloat, 2) do
+        points = QuasiMonteCarlo.sample(9, 3, FaureSample(), BigFloat)
+        centers = QuasiMonteCarlo.sample(9, 3, FaureSample(), Rational{BigInt})
+        @test centers[1, 2] == 7 // 18
+        @test Rational{BigInt}(points[1, 2]) == 3 // 8
+        distance(x, center) = abs(Rational{BigInt}(x) - center)
+        @test all(distance(x, c) <= min(distance(prevfloat(x), c), distance(nextfloat(x), c)) for (x, c) in zip(points, centers))
+    end
 end
 
 @testset "(Randomized) Halton Sequence" begin
@@ -452,11 +468,17 @@ end
 @testset "LatticeRuleSample puts each point at the center of its cell" begin
     # The first lattice coordinate is the van der Corput sequence, so 8 points are the centers of 8 cells.
     @test QuasiMonteCarlo.sample(8, 1, LatticeRuleSample()) == [1 9 5 13 3 11 7 15] ./ 16
-    # The exact words give the points of LatticeRules.jl, moved up by half a cell of width 1 / 64.
-    lattice = QuasiMonteCarlo._lattice_rule(3)
-    @test QuasiMonteCarlo.sample(64, 3, LatticeRuleSample()) == reduce(hcat, lattice[0:63]) .+ 1 / 128
-    # 37 points lie on multiples of 1 / 64, the next power of 2.
+    # 37 points are the `LatticeRules.getpoint` points moved up by half a cell of width 1 / 64, the next power of 2.
+    # Dimension 3 reads the 250-dimension table, and dimension 251 reads the 3600-dimension table.
+    for d in (3, 251)
+        lattice = QuasiMonteCarlo._lattice_rule(d)
+        public_points = reduce(hcat, QuasiMonteCarlo.LatticeRules.getpoint.(Ref(lattice), 0:36))
+        @test QuasiMonteCarlo.sample(37, d, LatticeRuleSample()) == public_points .+ 1 / 128
+    end
+    # The first 37 of 64 points are the same, as both lie on multiples of 1 / 64.
     @test QuasiMonteCarlo.sample(37, 3, LatticeRuleSample()) == QuasiMonteCarlo.sample(64, 3, LatticeRuleSample())[:, 1:37]
+    @test QuasiMonteCarlo.lattice_cell_index(0.75, 8) == 6
+    @test_throws ErrorException QuasiMonteCarlo.lattice_cell_index(0.1, 8)
     @test QuasiMonteCarlo.sample(1, 2, LatticeRuleSample()) == fill(0.5, 2, 1)
     # Exact cell indices keep 2048 Float16 points distinct.
     points = QuasiMonteCarlo.sample(2048, 1, LatticeRuleSample(), Float16)
@@ -465,8 +487,17 @@ end
     # Types other than floats take the exact center, and integers cannot hold it.
     @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
     @test_throws ArgumentError("points inside (0, 1) do not fit the integer type $Int") QuasiMonteCarlo.sample(1, 1, LatticeRuleSample(), Int)
+    # 64 points need the denominator 128, which Int8 cannot hold.
+    @test QuasiMonteCarlo.sample(2, 1, LatticeRuleSample(), Rational{Int8}) == [1 // 4 3 // 4]
+    @test_throws ArgumentError QuasiMonteCarlo.sample(64, 1, LatticeRuleSample(), Rational{Int8})
     @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), AbstractFloat) == [0.125 0.625 0.375 0.875]
-    # A float beyond the exponent range of Float64 converts the exact center.
+    # A complex type takes each center in its real type, with a zero imaginary part.
+    points = QuasiMonteCarlo.sample(4, 2, LatticeRuleSample(), ComplexF64)
+    @test eltype(points) == ComplexF64
+    @test real.(points) == QuasiMonteCarlo.sample(4, 2, LatticeRuleSample())
+    @test all(iszero ∘ imag, points)
+    @test all(sort(real.(row)) == [1, 3, 5, 7] ./ 8 for row in eachrow(points))
+    # A float beyond the exponent range of Float64 takes the float paths at its own precision.
     setprecision(BigFloat, 2048) do
         @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), BigFloat) == big.([1 5 3 7]) ./ 8
     end
@@ -474,18 +505,45 @@ end
 end
 
 @testset "cell_center" begin
+    exact(x) = Rational{BigInt}(x)
+    in_cell(x, index, cells) = big(index) // big(cells) <= exact(x) < (big(index) + 1) // big(cells)
+    distance(x, index, cells) = abs(exact(x) - (2big(index) + 1) // 2big(cells))
+    function nearest_in_cell(x, index, cells)
+        neighbors = (y for y in (prevfloat(x), nextfloat(x)) if in_cell(y, index, cells))
+        return in_cell(x, index, cells) && all(distance(x, index, cells) <= distance(y, index, cells) for y in neighbors)
+    end
     @test QuasiMonteCarlo.cell_center(Float64, 0, 1) == 0.5
     # Both float paths, and the edge between them at 1024 cells, give the in-cell value nearest each center.
     for cells in (1, 3, 7, 1000, 1023, 1024, 1025, 2047, 2048)
         centers = [QuasiMonteCarlo.cell_center(Float16, index, cells) for index in 0:(cells - 1)]
         @test allunique(centers)
-        exact(x) = Rational(Float64(x))
-        distance(x, index) = abs(exact(x) - (2index + 1) // 2cells)
-        in_cell(x, index) = index // cells <= exact(x) < (index + 1) // cells
-        @test all(in_cell(center, index) for (index, center) in zip(0:(cells - 1), centers))
-        neighbors = ((index, center, x) for (index, center) in zip(0:(cells - 1), centers) for x in (prevfloat(center), nextfloat(center)))
-        @test all(distance(center, index) <= distance(x, index) for (index, center, x) in neighbors if in_cell(x, index))
+        @test all(nearest_in_cell(center, index, cells) for (index, center) in zip(0:(cells - 1), centers))
     end
+    # Above 2^52 Float64 cells, `index + 1/2` rounds, so the center must come from exact integers.
+    # This cell holds two Float64 values, and the result must be the one nearer the center.
+    index, cells = 4519285300427939, 4520128030981847
+    center = QuasiMonteCarlo.cell_center(Float64, index, cells)
+    @test nearest_in_cell(center, index, cells)
+    @test count(x -> in_cell(x, index, cells), (prevfloat(center), nextfloat(center))) == 1
+    rng = Xoshiro(3)
+    random_cells = [(rand(rng, (Int64(2)^52):(cells - 1)), cells) for cells in rand(rng, (Int64(2)^52 + 1):(Int64(2)^53), 1000)]
+    @test all(nearest_in_cell(QuasiMonteCarlo.cell_center(Float64, index, cells), index, cells) for (index, cells) in random_cells)
+    # `bits2unif` reads 33 base-3 digits into Float64 cells of width 3^-33, which is below 2^-52.
+    digit_rows = [[2; 2; rand(rng, 0:2, 38)] for _ in 1:1000]
+    index_of(digits) = foldl((index, digit) -> 3index + digit, digits[1:33]; init = big(0))
+    @test all(nearest_in_cell(QuasiMonteCarlo.bits2unif(Float64, digits, 3), index_of(digits), big(3)^33) for digits in digit_rows)
+    # 2^2048 cells overflow Float64 operands; the exact quotient gives finite values inside (0, 1).
+    cells = big(2)^2048
+    @test QuasiMonteCarlo.cell_center(Float64, cells ÷ 2, cells) == 0.5
+    @test QuasiMonteCarlo.cell_center(Float64, 0, cells) == nextfloat(0.0)
+    @test QuasiMonteCarlo.cell_center(Float64, cells - 1, cells) == prevfloat(1.0)
+    @test QuasiMonteCarlo.nearest_float(Float64, 1, 3) == 1 / 3
+    @test_throws DomainError QuasiMonteCarlo.nearest_float(Float64, 3, 3)
+    # Complex types take the center in their real type. Narrow rationals cannot hold it.
+    @test QuasiMonteCarlo.cell_center(ComplexF32, 1, 4) === ComplexF32(0.375)
+    @test QuasiMonteCarlo.cell_center(Rational{Int8}, 31, 32) == 63 // 64
+    @test_throws ArgumentError QuasiMonteCarlo.cell_center(Rational{Int8}, 63, 64)
+    @test QuasiMonteCarlo.cell_center(Rational{BigInt}, 3, 9) == 7 // 18
     @test QuasiMonteCarlo.cell_center(Rational{Int}, 1, 4) == 3 // 8
     # Each of the 2048 cells holds a Float16 value, so the centers stay distinct and inside (0, 1).
     centers = [QuasiMonteCarlo.cell_center(Float16, index, 2048) for index in 0:2047]
@@ -599,6 +657,16 @@ end
     @test QuasiMonteCarlo.generate_design_matrices(3, -2.0, 2.0, RandomSample(rng = Xoshiro(208)), 2) == QuasiMonteCarlo.generate_design_matrices(3, [-2.0], [2.0], RandomSample(rng = Xoshiro(208)), 2)
 end
 
+@testset "RandomSample iterator follows the sampler's RNG" for ambient_seed in (1, 2)
+    Random.seed!(ambient_seed)
+    sampler = RandomSample(Xoshiro(295))
+    reference = RandomSample(Xoshiro(295))
+    iterator = DesignMatrix(8, 2, sampler, 4, Float32)
+    @test eltype(iterator) == Matrix{Float32}
+    @test [copy(X) for X in iterator] == [QuasiMonteCarlo.sample(8, 2, reference, Float32) for _ in 1:4]
+    @test rand(sampler.rng) == rand(reference.rng)
+end
+
 @testset "iterators" begin
     d = 4
     m = 14
@@ -606,9 +674,22 @@ end
     num_mat = 4
 
     f(x) = prod(x) * 2^length(x) # test function ∫f(x)dᵈx = 1
+    estimate(X) = mean(f(c) for c in eachcol(X))
+
+    reference = RandomSample(Xoshiro(295))
+    mc = DesignMatrix(n, d, RandomSample(Xoshiro(295)), num_mat)
+    @test [estimate(X) for X in mc] == [estimate(QuasiMonteCarlo.sample(n, d, reference)) for _ in 1:num_mat]
+
+    @testset "default RandomSample" begin
+        Random.seed!(295)
+        expected = [rand(Float64, d, n) for _ in 1:num_mat]
+        expected_next = rand()
+        Random.seed!(295)
+        @test [copy(X) for X in DesignMatrix(n, d, RandomSample(), num_mat)] == expected
+        @test rand() == expected_next
+    end
 
     algorithms = [
-        RandomSample(),
         Beta(0.2, 0.8),
         # LatticeRuleSample(R = Shift()), # TODO add support for LatticeRule
         SobolSample(R = OwenScramble(base = 2, pad = m)),
@@ -620,7 +701,7 @@ end
         iterator = DesignMatrix(n, d, algorithm, num_mat)
         X = QuasiMonteCarlo.next!(iterator)
         @test isa(X, Matrix{eltype(X)}) == true
-        μ = [mean(f(c) for c in eachcol(X)) for X in iterator] # Check that iterator do work!
+        μ = [estimate(X) for X in iterator] # Check that iterator do work!
         if !isa(algorithm, Beta) # The Beta distribution is not Uniform hence we do not expect the μ to be close to 1. We could compute the expected results but it would involve a β function dependency.
             @test μ ≈ ones(num_mat) atol = 5.0e-2 # the results for different randomization should all be close to 1. Arbitrarily we allow 5% error.
         end
