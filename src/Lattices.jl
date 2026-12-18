@@ -124,7 +124,8 @@ end
 function sample(n::Integer, d::Integer, S::LatticeRuleSample, T = Float64)
     generator, max_points = _lattice_generator(d)
     n <= max_points || throw(ArgumentError("LatticeRuleSample holds at most $max_points points in $d dimensions, but $n were requested"))
-    cells = nextpow(2, n)
+    # `nextpow` wraps in a narrow type: 65 points need 128 cells, which Int8 cannot hold. `n ≤ 2^32` fits Int64.
+    cells = nextpow(2, Int64(n))
     # Point k of LatticeRules.jl is `frac(bitreverse(UInt32(k)) z / 2^32)`: the 32-bit word `bitreverse(k) z`, which wraps mod 2^32.
     # For k < cells, its low `32 - log2(cells)` bits are zero, so the shifted word is the exact cell index.
     unused = 32 - trailing_zeros(cells)
