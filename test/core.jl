@@ -283,6 +283,21 @@ end
     end
 end
 
+@testset "radical-inverse samplers count index digits exactly" begin
+    # One point has one index digit, so it is the center of the unit interval.
+    @test QuasiMonteCarlo.sample(1, 1, VanDerCorputSample(base = 3)) == [0.5]
+    @test QuasiMonteCarlo.sample(1, 3, HaltonSample()) == fill(0.5, 3, 1)
+    # Every coordinate of the one Faure point is the same offset, strictly inside the unit interval.
+    one_point = only(eachcol(QuasiMonteCarlo.sample(1, 3, FaureSample())))
+    @test length(one_point) == 3 && allequal(one_point) && 0 < first(one_point) < 1
+    # Float `ceil(log(5, 125))` is 4. The first Faure point is its offset, which one more digit divides by the base.
+    @test QuasiMonteCarlo.sample(125, 5, FaureSample())[:, 1] ≈ QuasiMonteCarlo.sample(25, 5, FaureSample())[:, 1] ./ 5
+    # Zero points have no index to count, so every sampler rejects them.
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 2, HaltonSample())
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 2, FaureSample())
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 1, VanDerCorputSample(base = 2))
+end
+
 @testset "Faure Sample" begin
     #FaureSample()
     d = 17
@@ -455,6 +470,32 @@ end
         @test isa(B, Matrix{typeof(B[1][1])}) == true
         @test size(B) == (d, n)
     end
+    # Invalid arguments fail with the messages that `sample` gives.
+    @test_throws AssertionError(QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, lb, ub, SobolSample(), num_mat)
+    @test_throws AssertionError(QuasiMonteCarlo.DIM_MISMATCH_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, lb, ub[1:2], SobolSample(), num_mat)
+    @test_throws AssertionError(QuasiMonteCarlo.UB_LB_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, ub, lb, SobolSample(), num_mat)
+    # A zero count fails before the bounds are read.
+    unreadable = Iterators.map(_ -> error("the bounds were read"), 1:2)
+    @test_throws AssertionError(QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, unreadable, unreadable, RandomSample(), 2)
+    # Scalar, tuple and single-pass bounds give the matrices of the equal vector bounds.
+    for (lower, upper) in (([-2.0], [2.0]), ([-2.0, 0.0], [2.0, 4.0]))
+        expected = QuasiMonteCarlo.generate_design_matrices(3, lower, upper, RandomSample(rng = Xoshiro(208)), 2)
+        @test all(size(matrix) == (length(lower), 3) for matrix in expected) && length(expected) == 2
+        @test QuasiMonteCarlo.generate_design_matrices(3, Iterators.Stateful(lower), Iterators.Stateful(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+        @test QuasiMonteCarlo.generate_design_matrices(3, lower, Iterators.Stateful(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+        @test QuasiMonteCarlo.generate_design_matrices(3, Tuple(lower), Tuple(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+    end
+    @test QuasiMonteCarlo.generate_design_matrices(3, -2.0, 2.0, RandomSample(rng = Xoshiro(208)), 2) == QuasiMonteCarlo.generate_design_matrices(3, [-2.0], [2.0], RandomSample(rng = Xoshiro(208)), 2)
+end
+
+@testset "RandomSample iterator follows the sampler's RNG" for ambient_seed in (1, 2)
+    Random.seed!(ambient_seed)
+    sampler = RandomSample(Xoshiro(295))
+    reference = RandomSample(Xoshiro(295))
+    iterator = DesignMatrix(8, 2, sampler, 4, Float32)
+    @test eltype(iterator) == Matrix{Float32}
+    @test [copy(X) for X in iterator] == [QuasiMonteCarlo.sample(8, 2, reference, Float32) for _ in 1:4]
+    @test rand(sampler.rng) == rand(reference.rng)
 end
 
 @testset "iterators" begin
@@ -464,9 +505,22 @@ end
     num_mat = 4
 
     f(x) = prod(x) * 2^length(x) # test function ∫f(x)dᵈx = 1
+    estimate(X) = mean(f(c) for c in eachcol(X))
+
+    reference = RandomSample(Xoshiro(295))
+    mc = DesignMatrix(n, d, RandomSample(Xoshiro(295)), num_mat)
+    @test [estimate(X) for X in mc] == [estimate(QuasiMonteCarlo.sample(n, d, reference)) for _ in 1:num_mat]
+
+    @testset "default RandomSample" begin
+        Random.seed!(295)
+        expected = [rand(Float64, d, n) for _ in 1:num_mat]
+        expected_next = rand()
+        Random.seed!(295)
+        @test [copy(X) for X in DesignMatrix(n, d, RandomSample(), num_mat)] == expected
+        @test rand() == expected_next
+    end
 
     algorithms = [
-        RandomSample(),
         Beta(0.2, 0.8),
         # LatticeRuleSample(R = Shift()), # TODO add support for LatticeRule
         SobolSample(R = OwenScramble(base = 2, pad = m)),
@@ -478,7 +532,7 @@ end
         iterator = DesignMatrix(n, d, algorithm, num_mat)
         X = QuasiMonteCarlo.next!(iterator)
         @test isa(X, Matrix{eltype(X)}) == true
-        μ = [mean(f(c) for c in eachcol(X)) for X in iterator] # Check that iterator do work!
+        μ = [estimate(X) for X in iterator] # Check that iterator do work!
         if !isa(algorithm, Beta) # The Beta distribution is not Uniform hence we do not expect the μ to be close to 1. We could compute the expected results but it would involve a β function dependency.
             @test μ ≈ ones(num_mat) atol = 5.0e-2 # the results for different randomization should all be close to 1. Arbitrarily we allow 5% error.
         end
@@ -787,4 +841,36 @@ end
         tasks = [Threads.@spawn(scrambled_words(Scramble, sobol, seed)) for seed in 1:8]
         @test fetch.(tasks) == serial
     end
+end
+
+"""The digits `(M a + c) mod base` of each column `a` of `digits`, from scalar sums over the entries of `M`."""
+function affine_reference(digits, M, c, base)
+    return [mod(sum(M[k, l] * digits[l, i] for l in axes(M, 2)) + c[k], base) for k in axes(digits, 1), i in axes(digits, 2)]
+end
+
+@testset "MatousekScramble digits equal a scalar affine reference" begin
+    n, d = 50, 3
+    # Base 2 with at most 64 or at most 128 digits scrambles packed words; other inputs use the modular product.
+    for base in (2, 3), pad in (1, 5, 32, 63, 64, 65, 127, 128, 129)
+        origin = rand(Xoshiro(pad), 0:(base - 1), pad, n, d)
+        random = similar(origin)
+        QuasiMonteCarlo.randomize_bits!(random, origin, MatousekScramble(; base, pad, rng = Xoshiro(7)))
+        rng = Xoshiro(7)
+        @test random == stack(s -> affine_reference(origin[:, :, s], QuasiMonteCarlo.getmatousek(rng, pad, base)..., base), 1:d)
+    end
+end
+
+"""Bytes that a warm `randomize_bits!` call for `R` allocates on `R.pad × n` random digits in one dimension."""
+function scramble_allocations(R, n)
+    origin = rand(Xoshiro(1), 0:(R.base - 1), Int(R.pad), n, 1)
+    random = similar(origin)
+    QuasiMonteCarlo.randomize_bits!(random, origin, R)
+    return @allocated QuasiMonteCarlo.randomize_bits!(random, origin, R)
+end
+
+@testset "MatousekScramble in base 2 allocates no digit matrix product" begin
+    # The modular product of 32 digits of 4096 points allocates a 32 × 4096 matrix of `Int`.
+    @test scramble_allocations(MatousekScramble(base = 3, pad = 32, rng = Xoshiro(2)), 4096) >= 32 * 4096 * sizeof(Int)
+    # Packed words allocate only the draws: 17760 bytes measured on 64-bit Julia 1.13.
+    @test scramble_allocations(MatousekScramble(base = 2, pad = 32, rng = Xoshiro(2)), 4096) <= 2 * 17760
 end
