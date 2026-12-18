@@ -69,6 +69,7 @@ end
         skipchecks = false
     )
     _check_sequence(n)
+    check_scramble(S, dimension, S.R)
     base = nextprime(dimension)
     n_digits = _index_digits(n, base)
     power = n_digits - 1

@@ -36,6 +36,7 @@ end
 function sample(n::Integer, d::Integer, S::VanDerCorputSample, T::Type = Float64)
     d == 1 || throw(ArgumentError("Van der Corput sequence only supports 1D sampling"))
     _check_sequence(n)
+    check_scramble(S, d, S.R)
     base = S.base
     log_n = log(base, n)
     t = floor(Int, log_n)
