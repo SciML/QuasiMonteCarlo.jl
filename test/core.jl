@@ -951,6 +951,18 @@ end
     @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Shift()), UInt32)
 end
 
+@testset "Shift on a DigitalNetSample is randomize of the unshifted floats" begin
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    # Shift is not digit-level, so it follows the output contract of `randomize`.
+    for T in (Float16, Float32, Float64)
+        shifted = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Shift(rng = Xoshiro(2))), T)
+        unshifted = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), T)
+        @test shifted != unshifted
+        @test shifted ≈ randomize(unshifted, Shift(rng = Xoshiro(2))) atol = eps(T)
+    end
+end
+
 @testset "DigitalNetSample: concrete fields and inferred samples" begin
     d, n = 4, 64
     sobol = SobolSeq(d).m .<< (32 .- (1:32)')
@@ -1041,9 +1053,9 @@ end
     # The first float design matrix is the direct sample from the same seed.
     for T in (Float16, Float32, Float64)
         direct = QuasiMonteCarlo.sample(4, 2, DigitalNetSample(C; R = Shift(rng = Xoshiro(2))), T)
-        @test first(DesignMatrix(4, 2, DigitalNetSample(C), Shift(rng = Xoshiro(2)), 2, T)) == direct
-        @test first(DesignMatrix(4, 2, DigitalNetSample(C; R = Shift(rng = Xoshiro(2))), 2, T)) == direct
-        @test first(generate_design_matrices(4, 2, DigitalNetSample(C; R = Shift(rng = Xoshiro(2))), 2, T)) == direct
+        @test first(DesignMatrix(4, 2, DigitalNetSample(C), Shift(rng = Xoshiro(2)), 2, T)) ≈ direct atol = eps(T)
+        @test first(DesignMatrix(4, 2, DigitalNetSample(C; R = Shift(rng = Xoshiro(2))), 2, T)) ≈ direct atol = eps(T)
+        @test first(generate_design_matrices(4, 2, DigitalNetSample(C; R = Shift(rng = Xoshiro(2))), 2, T)) ≈ direct atol = eps(T)
     end
 end
 

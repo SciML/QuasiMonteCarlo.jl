@@ -18,7 +18,7 @@ the leading `m` columns do.
 as `UInt64`. The width of that type sets the digit positions. Other matrices throw an
 `ArgumentError`.
 
-The randomization `R` acts on the digit words of the points:
+These digit-level randomizations `R` act on the digit words of the points:
 
   - `NoRand()` keeps every digit.
   - [`MatousekScramble`](@ref) and [`DigitalShift`](@ref) scramble the generating matrices
@@ -28,13 +28,15 @@ The randomization `R` acts on the digit words of the points:
 
 Each scramble needs `base = 2` and keeps its `pad` leading digits, at most the bits of a
 generating-matrix word. A scramble gives the cells that `randomize` gives for the same draws.
-Any other `R` is `randomize` of the unscrambled floats.
+Any other `R`, such as [`Shift`](@ref), is `randomize` of the unscrambled floats.
 
-A float `T` gives the `T` value nearest the midpoint of the cell of the kept digits, inside
-that cell, as `bits2unif` rounds it, so each coordinate lies strictly inside `(0, 1)`.
-`T` keeps at most `precision(T)` digits (53 for `Float64`). Where `T` holds no value at the
-midpoint, as for a fine cell above `1/2`, the value is a cell edge. An unsigned `T` gives
-the left-aligned digit words themselves, cut or padded to `8 * sizeof(T)` bits.
+With a digit-level randomization, a float `T` gives the `T` value nearest the midpoint of
+the cell of the kept digits, inside that cell, as `bits2unif` rounds it. `T` keeps at most
+`precision(T)` digits (53 for `Float64`). Where `T` holds no value at the midpoint, as for a
+fine cell above `1/2`, the value is a cell edge. Digit-level randomizations return floating
+coordinates strictly inside `(0, 1)`. Other randomizations follow the output contract of
+`randomize`. An unsigned `T` gives the left-aligned digit words themselves, cut or padded
+to `8 * sizeof(T)` bits. It needs a digit-level randomization.
 A [`DesignMatrix`](@ref) of a scramble gives the matrices of successive `sample` calls.
 
 # Fields
