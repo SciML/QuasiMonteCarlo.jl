@@ -154,9 +154,10 @@ end
     @test first_matrix != second_matrix
 end
 
-# Supposition 0.3.5 fails to load on 32-bit Julia: its `choice!` passes a `UInt32` to a `UInt64`-only method.
+# Supposition 0.3.5 fails to precompile on 32-bit Julia: its `choice!` passes a `UInt32` to a `UInt64`-only method.
+# Remove this guard when a Supposition release fixes https://github.com/Seelengrab/Supposition.jl/issues/76.
 if Sys.WORD_SIZE == 64
     include("shared/owen_properties.jl")
 else
-    @test_skip "Supposition loads on 32-bit Julia"
+    @test_skip "Supposition loads on 32-bit Julia (Seelengrab/Supposition.jl#76)"
 end
