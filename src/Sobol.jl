@@ -25,6 +25,8 @@ end
 
 function sample(n::Integer, d::Integer, S::SobolSample, T = Float64)
     _check_sequence(n)
+    check_scramble(S, d, S.R)
+
     seq = Matrix{T}(undef, d, n)
 
     # Use function barrier since `Sobol.SobolSeq(d)` can't be inferred

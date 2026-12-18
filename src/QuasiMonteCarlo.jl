@@ -14,7 +14,7 @@ module QuasiMonteCarlo
 using Sobol: Sobol
 using LatticeRules: LatticeRules
 include("lattice_rules_32bit_patch.jl")
-using Primes: nextprime, nextprimes
+using Primes: isprime, nextprime, nextprimes
 using LinearAlgebra: Diagonal, LowerTriangular, UpperTriangular
 using Random: Random, AbstractRNG, rand!, shuffle
 using ConcreteStructs: @concrete
@@ -130,6 +130,10 @@ Validate the sample count and, when supplied, the bounds of a sampling sequence.
   - `ArgumentError`: Thrown when any lower bound exceeds its corresponding upper bound.
   - `DimensionMismatch`: Thrown when `lb` and `ub` have different lengths.
 
+!!! compat "QuasiMonteCarlo 0.6"
+    These exception types need QuasiMonteCarlo 0.6. Earlier versions throw
+    `AssertionError` for each check.
+
 # Examples
 
 ```jldoctest
@@ -224,6 +228,11 @@ maps every coordinate from `[0, 1]` to its corresponding closed interval
 - `DomainError`: If `n` is not positive.
 - `ArgumentError`: If a lower bound exceeds its corresponding upper bound.
 - `DimensionMismatch`: If the bounds have different lengths.
+
+!!! compat "QuasiMonteCarlo 0.6"
+    These exception types need QuasiMonteCarlo 0.6. Earlier versions throw
+    `AssertionError` for each check. Before 0.6, some samplers, such as
+    `SobolSample` with `n = 0`, return an empty matrix.
 
 # Examples
 
