@@ -172,6 +172,9 @@ function OwenScramble(base::Integer, pad::Integer, rng::AbstractRNG)
     return OwenScramble{promote_type(typeof(base), typeof(pad))}(base, pad, rng)
 end
 
+# One seed per call; each point's scramble hashes its own digits.
+pointwise_randomization(::OwenScramble) = true
+
 """Odd 64-bit constant `2^64 / φ`, the SplitMix64 state increment, added before each mix."""
 const GOLDEN_GAMMA = 0x9e3779b97f4a7c15
 
@@ -378,6 +381,9 @@ Base.@kwdef struct MatousekScramble{I <: Integer} <: ScrambleMethod
     rng::AbstractRNG = Random.TaskLocalRNG()
 end
 
+# One matrix and shift per dimension, whatever the number of points.
+pointwise_randomization(::MatousekScramble) = true
+
 """
     randomize_bits!(random_bits::AbstractArray{T, 3}, origin_bits::AbstractArray{T, 3}, R::ScrambleMethod) where {T <: Integer}
 
@@ -565,6 +571,9 @@ Base.@kwdef struct DigitalShift{I <: Integer} <: ScrambleMethod
     pad::I = 32
     rng::AbstractRNG = Random.TaskLocalRNG()
 end
+
+# One digit shift per dimension, whatever the number of points.
+pointwise_randomization(::DigitalShift) = true
 
 function randomize_bits!(
         random_bits::AbstractArray{T, 3},
