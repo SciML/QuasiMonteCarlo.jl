@@ -358,7 +358,12 @@ unscrambled_type(::Type{T}, R::RandomizationMethod) where {T} = T
 """
     randomize_as(::Type{T}, x, R::RandomizationMethod)
 
-Randomize the points `x` of element type `unscrambled_type(T, R)` with `R`, and return points of type `T`.
+Randomize the points `x`, built in `unscrambled_type(T, R)`, with `R`, and return points of type `T`.
+
+A built-in scramble reads digits from wide points and decodes them into `T`.
+Another randomization gets points of type `T` and returns `randomize(x, R)`.
+The element type of `x` must then be `T` or a subtype of `T`. For example, `T = Rational` accepts `Rational{Int}` points.
+Points of another type throw an `ArgumentError`, because `randomize` would not return points of type `T`.
 
 # Examples
 
@@ -367,10 +372,13 @@ julia> using QuasiMonteCarlo
 
 julia> eltype(QuasiMonteCarlo.randomize_as(Float16, [0.25 0.75], DigitalShift(base = 2)))
 Float16
+
+julia> QuasiMonteCarlo.randomize_as(Rational, [1//4 3//4], NoRand()) == [1//4 3//4]
+true
 ```
 """
 function randomize_as(::Type{T}, x, R::RandomizationMethod) where {T}
-    eltype(x) == T || throw(ArgumentError("points of type $(eltype(x)) must have type $T before $R"))
+    eltype(x) <: T || throw(ArgumentError("points of type $(eltype(x)) must have a subtype of $T before $R"))
     return randomize(x, R)
 end
 

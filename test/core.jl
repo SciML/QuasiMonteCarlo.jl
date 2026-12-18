@@ -267,6 +267,13 @@ end
     @test all(matrix isa Matrix{Float16} && all(0 .< matrix .< 1) for matrix in DesignMatrix(2048, 2, sampler, 2, Float16))
 end
 
+@testset "LatticeRuleSample converts its points to the abstract type $T" for T in (Rational, AbstractFloat)
+    points = QuasiMonteCarlo.sample(4, 2, LatticeRuleSample(R = NoRand()))
+    converted = QuasiMonteCarlo.sample(4, 2, LatticeRuleSample(R = NoRand()), T)
+    @test size(converted) == (2, 4) && eltype(converted) <: T
+    @test converted == T.(points)
+end
+
 @testset "SobolSample" begin
     lb = [0.0, 0.0, 0.0]
     ub = [1.0, 1.0, 1.0]
