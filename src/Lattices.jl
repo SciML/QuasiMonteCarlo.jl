@@ -27,8 +27,13 @@ end
 Generate a point set using a rank-1 lattice rule.
 
 The first `n` points of the embedded lattice sequence lie on multiples of `1 / N`, with
-`N = nextpow(2, n)`. Each coordinate is the center of its cell of width `1 / N`, so no
-coordinate is 0 or 1. A float type converts the center as `QuasiMonteCarlo.cell_center` does.
+`N = nextpow(2, n)`. Each coordinate is the center of its cell of width `1 / N`. With
+`R = NoRand()`, the default floating-point samples are strictly inside `(0, 1)`.
+Randomization is applied to the centered points.
+
+The output type `T` converts each center as `QuasiMonteCarlo.cell_center` does. Float types
+and complex float types work. An integer type, or a rational type whose integer type cannot
+hold `2N`, throws an `ArgumentError`, because it cannot hold the centers.
 
 # Fields
 

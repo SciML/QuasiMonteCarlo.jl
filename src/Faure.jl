@@ -41,9 +41,14 @@ they are much less efficient than the Sobol sequence at integrating functions wi
 effective dimension (functions where the first few inputs dominate the evaluation).
 
 The Faure sequence in dimension `s` forms a `(0, s)`-sequence with base `b = nextprime(s)`.
-Its first `n` points lie in cells of width `1 / nextpow(b, n)`. Each coordinate is the center
-of its cell, so no coordinate is 0 or 1. A float type converts the center as
-`QuasiMonteCarlo.cell_center` does.
+Its first `n` points lie in cells of width `1 / N`, with `N = nextpow(b, n)`. Each coordinate
+is the center of its cell. With `R = NoRand()`, the default floating-point samples are
+strictly inside `(0, 1)`. Randomization is applied to the centered points.
+
+The output type `T` converts each center as `QuasiMonteCarlo.cell_center` does. Float types
+and complex float types work. An integer type, or a rational type whose integer type cannot
+hold a reduced center denominator (at most `2N`), throws an `ArgumentError`, because it
+cannot hold the centers.
 
 A Faure sequence must have a supported length of `k * base^s` with an integer
 `k` satisfying `1 ≤ k < base`.
