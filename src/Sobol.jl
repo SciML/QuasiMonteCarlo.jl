@@ -66,7 +66,7 @@ Use this method to draw a long sequence in independent batches.
   - Index `i ≥ 1` is the point that `Sobol.next!` returns on its `i`-th call.
   - Indices must lie in `0:(2^32 - 1)`, because Sobol.jl stores 32 direction numbers per dimension.
   - `sample(n, d, SobolSample())` returns the indices `p:(p + n - 1)`, with `p = prevpow(2, n + 1)`.
-    For `n = 2^m`, these are the indices `n:(2n - 1)`.
+    For `n = 2^m` with `m ≥ 1`, these are the indices `n:(2n - 1)`.
   - The indices `(k * 2^m):((k + 1) * 2^m - 1)` give a `(t, m, d)`-net in base 2 for each `k ≥ 0`.
 
 # Cost
