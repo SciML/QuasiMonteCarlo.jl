@@ -183,10 +183,43 @@ A `VanDerCorputSample` gives a vector, which becomes a `1 × n` matrix.
 """
 unrandomized_points(n, d, sampler, T) = reshape(sample(n, d, (@set sampler.R = NoRand()), T), d, n)
 
+"""
+    unscrambled_type(::Type{T}, sampler, R::RandomizationMethod) -> Type
+
+Return the element type that a design matrix requests from `sampler` before `R` randomizes the points into `T`.
+
+By default, the sampler gets `T`.
+Some samplers accept only `T`: a `KroneckerSample` with a `Float32` generator, or an extension with one `sample` method.
+The built-in samplers in `WideningSampler` build points in any float type, so they get `unscrambled_type(T, R)`.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.unscrambled_type(Float32, KroneckerSample(Float32[0.25], NoRand()), DigitalShift(base = 2))
+Float32
+
+julia> QuasiMonteCarlo.unscrambled_type(Float32, SobolSample(), DigitalShift(base = 2))
+Float64
+```
+"""
+unscrambled_type(::Type{T}, sampler, R::RandomizationMethod) where {T} = T
+
+"""
+    WideningSampler
+
+Union of the built-in samplers whose `sample` builds points in any float type.
+A design matrix requests points from them in `unscrambled_type(T, R)`, as their own `sample` does.
+"""
+const WideningSampler = Union{SobolSample, HaltonSample, FaureSample, VanDerCorputSample, LatticeRuleSample}
+
+unscrambled_type(::Type{T}, ::WideningSampler, R::RandomizationMethod) where {T} = unscrambled_type(T, R)
+
 ## Scramble
 
 function initialize(n, d, sampler, R::ScrambleMethod, T::DataType = Float64)
-    points = permutedims(unrandomized_points(n, d, sampler, unscrambled_type(T, R)))
+    points = permutedims(unrandomized_points(n, d, sampler, unscrambled_type(T, sampler, R)))
 
     b = R.base
     bits = unif2bits(points, b, pad = R.pad)
