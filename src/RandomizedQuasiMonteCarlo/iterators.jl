@@ -64,13 +64,14 @@ mutable struct DistributionDesignMat{T <: Real, T2} <: AbstractDesignMatrix
 end
 
 """
-    RandomDesignMat{T<:Real} <: AbstractDesignMatrix
+    RandomDesignMat{T<:Real, R<:AbstractRNG} <: AbstractDesignMatrix
 
 Create an iterator for multiple uniform randomization. This it similar to [`DistributionDesignMat`](@ref) with the field `D = Uniform()`
 One can use the common[`DesignMatrix`](@ref) interface to create the iterator.
 """
-mutable struct RandomDesignMat{T <: Real} <: AbstractDesignMatrix
+mutable struct RandomDesignMat{T <: Real, R <: AbstractRNG} <: AbstractDesignMatrix
     X::Array{T, 2} #array of size (N, d)
+    rng::R
     count::Int
 end
 
@@ -92,7 +93,7 @@ Base.eltype(::Type{ScrambleDesignMat{T, I}}) where {T, I} = Matrix{T}
 Base.eltype(::Type{SamplerDesignMat{T, S}}) where {T, S} = Matrix{T}
 Base.eltype(::Type{ShiftDesignMat{T}}) where {T} = Matrix{T}
 Base.eltype(::Type{DistributionDesignMat{T}}) where {T} = Matrix{T}
-Base.eltype(::Type{RandomDesignMat{T}}) where {T} = Matrix{T} # TODO one could create a type for AbstractDistribution to include RandomDesignMat and DistributionDesignMat
+Base.eltype(::Type{<:RandomDesignMat{T}}) where {T} = Matrix{T} # TODO one could create a type for AbstractDistribution to include RandomDesignMat and DistributionDesignMat
 
 """
     DesignMatrix(n, d, sampler, num_mats, T = Float64)
@@ -104,7 +105,7 @@ The iterator is useful when a computation needs independent randomized QMC
 realizations but allocating all matrices at once is undesirable. For a
 deterministic sampler, the five-argument form uses the sampler's `R` field;
 the six-argument form selects `randomization` explicitly. `RandomSample` also
-has a five-argument form and generates independent Monte Carlo matrices.
+has a five-argument form and draws each matrix from the sampler's RNG.
 
 # Arguments
 
@@ -162,6 +163,7 @@ function DesignMatrix(
         num_mats::Integer,
         T = Float64
     )
+    check_scramble(S, d, R)
     X, random_bits, bits = initialize(N, d, S, R, T)
     return ScrambleDesignMat(X, random_bits, bits, R, num_mats)
 end
@@ -195,14 +197,14 @@ end
 
 function DesignMatrix(N, d, D::RandomSample, num_mats, T::DataType = Float64)
     X = initialize(N, d, D, T)
-    return RandomDesignMat(X, num_mats)
+    return RandomDesignMat(X, D.rng, num_mats)
 end
 
 next!(DM::ScrambleDesignMat) = scramble!(DM.X, DM.random_bits, DM.bits, DM.R)
 next!(DM::SamplerDesignMat{T}) where {T} = sample(DM.n, DM.d, DM.sampler, T)
 next!(DM::ShiftDesignMat) = randomize!(DM.X, DM.R)
 next!(DM::DistributionDesignMat) = rand!(DM.D, DM.X)
-next!(DM::RandomDesignMat) = rand!(DM.X)
+next!(DM::RandomDesignMat) = rand!(DM.rng, DM.X)
 
 """
     unrandomized_points(n, d, sampler, T) -> Matrix{T}
@@ -279,9 +281,10 @@ bounds form maps every coordinate to its corresponding interval `[lb[i], ub[i]]`
 
 # Throws
 
-- `AssertionError`: If the bounds have different lengths or a lower bound
-  exceeds its corresponding upper bound.
-- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid.
+- `AssertionError`: In the bounds form, if `n ≤ 0`, the bounds have different
+  lengths, or a lower bound exceeds its corresponding upper bound.
+- An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid
+  in the unit-box form.
 
 # Examples
 
@@ -321,10 +324,10 @@ function generate_design_matrices(
         n, lb, ub, sampler,
         num_mats = 2
     )
-    if n <= 0
-        throw(ZeroSamplesError())
-    end
-    @assert length(lb) == length(ub)
+    # Check the count before reading the bounds, which may be long or single-pass iterators.
+    _check_sequence(n)
+    lb, ub = collect(lb), collect(ub)
+    _check_sequence(lb, ub, n)
 
     # Generate a vector of num_mats independent "randomized" version of the QMC sequence
     out = generate_design_matrices(n, length(lb), sampler, num_mats, eltype(lb))
