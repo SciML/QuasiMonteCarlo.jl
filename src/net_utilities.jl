@@ -140,13 +140,11 @@ function round_into_cell(::Type{T}, index::Integer, cells::Integer) where {T <: 
     # Exact, as `cells ≤ maxintfloat(T) ≤ maxintfloat(W)`.
     # `W(index) + 1` is exact, where `index + 1` can wrap in the type of `index`.
     lower, upper, scale = W(index), W(index) + one(W), W(cells)
-    # Below `maxintfloat(W) / 2`, `lower + 1/2` is exact, so the quotient rounds once in `W`.
+    # From `maxintfloat(W) / 2` on, `lower + 1/2` rounds, so exact integers decide.
+    index < maxintfloat(W) / 2 || return nearest_in_cell(T, index, cells)
+    # Here `lower + 1/2` is exact, so the quotient rounds once in `W`.
     # A narrower `T` rounds again, but `cells ≤ maxintfloat(T)` keeps the center far from each rounding edge of `T`.
-    rounded = if index < maxintfloat(W) / 2
-        T((lower + one(W) / 2) / scale)
-    else
-        nearest_float(T, 2widen(index) + 1, 2widen(cells))
-    end
+    rounded = T((lower + one(W) / 2) / scale)
     while fma(W(rounded), scale, -upper) >= 0
         rounded = prevfloat(rounded)
     end
@@ -157,11 +155,12 @@ function round_into_cell(::Type{T}, index::Integer, cells::Integer) where {T <: 
 end
 
 """
-    nearest_float(::Type{T}, num::Integer, den::Integer) where {T <: AbstractFloat} -> T
+    nearest_in_cell(::Type{T}, index::Integer, cells::Integer) where {T <: AbstractFloat} -> T
 
-Return the value of `T` nearest `num / den`, for `0 < num < den`. A tie goes to the even significand.
+Return the value of `T` in `(0, 1)` nearest the center `(2 index + 1) / (2 cells)` of the cell `[index, index + 1) / cells`.
+When the cell holds a value of `T`, the result is the in-cell value nearest the center. A tie goes to the lower value.
 
-The arithmetic is exact in integers, so the result is correctly rounded at every precision, also below the normal range.
+The arithmetic is exact in integers, so the result holds at every precision and cell count, also below the normal range.
 `T` must be a binary float that holds every integer up to `maxintfloat(T)`.
 
 # Examples
@@ -169,30 +168,42 @@ The arithmetic is exact in integers, so the result is correctly rounded at every
 ```jldoctest
 julia> using QuasiMonteCarlo
 
-julia> QuasiMonteCarlo.nearest_float(Float64, 1, 3)
-0.3333333333333333
+julia> QuasiMonteCarlo.nearest_in_cell(Float16, 2045, 4096) # 2045/4096 and 2046/4096 tie; only the first is in the cell
+Float16(0.4993)
 
-julia> QuasiMonteCarlo.nearest_float(Float64, big(2)^1100 + 1, big(2)^1101) # 1/2 + 2^-1101
+julia> QuasiMonteCarlo.nearest_in_cell(Float64, big(2)^1099, big(2)^1100) # the center is 1/2 + 2^-1101
 0.5
 ```
 """
-function nearest_float(::Type{T}, num::Integer, den::Integer) where {T <: AbstractFloat}
-    0 < num < den || throw(DomainError((num, den), "the ratio must lie in (0, 1)"))
-    num, den = promote(num, den)
-    # The ratio lies in [2^(e - 1), 2^e). `shift ≥ 0`, as `num < den`.
+function nearest_in_cell(::Type{T}, index::Integer, cells::Integer) where {T <: AbstractFloat}
+    0 <= index < cells || throw(DomainError((index, cells), "the cell index must lie in 0:(cells - 1)"))
+    index, cells = promote(widen(index), widen(cells))
+    num, den = 2index + 1, 2cells
+    # The center lies in [2^(e - 1), 2^e). `shift ≥ 0`, as `num < den`.
     shift = ndigits(den; base = 2) - ndigits(num; base = 2)
     e = num << shift >= den ? 1 - shift : -shift
-    # The values of `T` in that range are multiples of 2^s. Below the normal range, the spacing stops at the smallest subnormal.
+    # The values of `T` there are multiples of 2^s. Below the normal range, the spacing stops at the smallest subnormal.
     s = max(e - precision(T), exponent(nextfloat(zero(T))))
-    # `Int128` holds the scaled numerator for Float64 cells up to 2^53, so only extreme cell counts need `BigInt`.
-    if max(ndigits(num; base = 2) - s, ndigits(den; base = 2)) < 127
-        return _nearest_float(T, Int128(num), Int128(den), s)
-    end
-    return _nearest_float(T, big(num), big(den), s)
+    # Each product in `_nearest_in_cell` stays below 2^(ndigits(den) - s).
+    # `Int128` holds them for Float64 cells up to 2^53, so only extreme cell counts need `BigInt`.
+    ndigits(den; base = 2) - s < 127 && return _nearest_in_cell(T, Int128(index), Int128(cells), s)
+    return _nearest_in_cell(T, big(index), big(cells), s)
 end
 
-# `k ≤ 2^precision(T)`, so `T(k)` and the power-of-2 scaling are exact.
-_nearest_float(::Type{T}, num::Integer, den::Integer, s::Integer) where {T} = ldexp(T(div(num << -s, den, RoundNearest)), s)
+function _nearest_in_cell(::Type{T}, index::I, cells::I, s::Integer) where {T, I <: Integer}
+    scale = one(I) << -s
+    # `k 2^s` is the multiple of 2^s nearest the center, the lower one on a tie.
+    k = cld((2index + 1) * scale - cells, 2cells)
+    # It lies in the cell when `index scale ≤ k cells < (index + 1) scale`.
+    # Outside the cell, the neighbor toward the center is the nearest value in the cell, if the cell holds one.
+    if k * cells >= (index + 1) * scale && (k - 1) * cells >= index * scale
+        k -= 1
+    elseif k * cells < index * scale && (k + 1) * cells < (index + 1) * scale
+        k += 1
+    end
+    # `k ≤ 2^precision(T)`, so `T(k)` and the power-of-2 scaling are exact.
+    return clamp(ldexp(T(k), s), nextfloat(zero(T)), prevfloat(one(T)))
+end
 
 """
     cell_center(::Type{T}, index::Integer, cells::Integer) -> T
@@ -200,8 +211,9 @@ _nearest_float(::Type{T}, num::Integer, den::Integer, s::Integer) where {T} = ld
 Return the center `(index + 1/2) / cells` of cell `index` of the `cells` equal cells of `[0, 1)`, as a `T`.
 
   - A `Float16`, `Float32`, `Float64` or `BigFloat` with a value in every cell (`cells ≤ maxintfloat(T)`) gives the value nearest the center inside the cell.
-    Distinct cells thus give distinct values.
-  - A float of these types too coarse for the cells gives the correctly rounded center, clamped into `(0, 1)`. Neighboring cells can share it.
+    A tie goes to the lower value. Distinct cells thus give distinct values.
+  - A float of these types too coarse for the cells gives the same in-cell value when the cell holds one, and otherwise the value in `(0, 1)` nearest the center.
+    A cell that holds no value can share the value of a neighbor.
   - A complex `T` takes the center in `real(T)`, with a zero imaginary part.
   - An integer `T` cannot hold a point inside `(0, 1)`, so it throws an `ArgumentError`.
   - A rational `T` whose integer type cannot hold the reduced denominator of the center throws an `ArgumentError`.
@@ -235,7 +247,7 @@ function _cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Uni
     cells <= maxintfloat(T) / 2 && return (T(index) + one(T) / 2) / T(cells)
     cells <= maxintfloat(T) && return round_into_cell(T, index, cells)
     # Rounding the operands first fails here: Float64 gives `Inf / Inf` for 2^2048 cells, and Julia 1.10 converts a Rational to Float16 that way too.
-    return clamp(nearest_float(T, 2widen(index) + 1, 2widen(cells)), nextfloat(zero(T)), prevfloat(one(T)))
+    return nearest_in_cell(T, index, cells)
 end
 _cell_center(::Type{Complex{T}}, index::Integer, cells::Integer) where {T <: Real} = Complex{T}(_cell_center(T, index, cells))
 _cell_center(::Type{T}, ::Integer, ::Integer) where {T <: Integer} = throw(ArgumentError("points inside (0, 1) do not fit the integer type $T"))
