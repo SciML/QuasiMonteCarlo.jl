@@ -373,7 +373,7 @@ Throw an `ArgumentError` unless `R` applies to a base-2 digital net of `U` words
 scramble must be in base 2, and a scramble or fixed shift must fit its `pad` digits in a `U`.
 """
 check_net_randomization(::RandomizationMethod, ::Type{<:Unsigned}) = nothing
-check_net_randomization(R::ScrambleMethod, ::Type{<:Unsigned}) = check_base_two(R)
+check_net_randomization(R::ScrambleMethod, ::Type{<:Unsigned}) = check_base(R, 2)
 check_net_randomization(R::DigitScramble, ::Type{U}) where {U <: Unsigned} = check_word_scramble(R, U)
 check_net_randomization(R::FixedDigitShift, ::Type{U}) where {U <: Unsigned} = check_pad(R.pad, U)
 
@@ -396,7 +396,7 @@ end
 
 """Throw an `ArgumentError` unless the scramble `R` has base 2 and its `pad` digits fit in a `U`."""
 function check_word_scramble(R::ScrambleMethod, ::Type{U}) where {U <: Unsigned}
-    check_base_two(R)
+    check_base(R, 2)
     return check_pad(R.pad, U)
 end
 
@@ -405,14 +405,6 @@ function check_pad(pad::Integer, ::Type{U}) where {U <: Unsigned}
     width = 8 * sizeof(U)
     if !(1 <= pad <= width)
         throw(ArgumentError("pad = $pad digits do not fit in a $width-bit word"))
-    end
-    return
-end
-
-"""Throw an `ArgumentError` unless the scramble `R` is in base 2, the base of a digital net."""
-function check_base_two(R::ScrambleMethod)
-    if R.base != 2
-        throw(ArgumentError("digital nets are base 2, but the scramble has base $(R.base)"))
     end
     return
 end
