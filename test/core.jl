@@ -419,11 +419,17 @@ end
 @testset "LatticeRuleSample puts each point at the center of its cell" begin
     # The first lattice coordinate is the van der Corput sequence, so 8 points are the centers of 8 cells.
     @test QuasiMonteCarlo.sample(8, 1, LatticeRuleSample()) == [1 9 5 13 3 11 7 15] ./ 16
-    # The exact words give the points of LatticeRules.jl, moved up by half a cell of width 1 / 64.
-    lattice = QuasiMonteCarlo._lattice_rule(3)
-    @test QuasiMonteCarlo.sample(64, 3, LatticeRuleSample()) == reduce(hcat, lattice[0:63]) .+ 1 / 128
-    # 37 points lie on multiples of 1 / 64, the next power of 2.
+    # 37 points are the `LatticeRules.getpoint` points moved up by half a cell of width 1 / 64, the next power of 2.
+    # Dimension 3 reads the 250-dimension table, and dimension 251 reads the 3600-dimension table.
+    for d in (3, 251)
+        lattice = QuasiMonteCarlo._lattice_rule(d)
+        public_points = reduce(hcat, QuasiMonteCarlo.LatticeRules.getpoint.(Ref(lattice), 0:36))
+        @test QuasiMonteCarlo.sample(37, d, LatticeRuleSample()) == public_points .+ 1 / 128
+    end
+    # The first 37 of 64 points are the same, as both lie on multiples of 1 / 64.
     @test QuasiMonteCarlo.sample(37, 3, LatticeRuleSample()) == QuasiMonteCarlo.sample(64, 3, LatticeRuleSample())[:, 1:37]
+    @test QuasiMonteCarlo.lattice_cell_index(0.75, 8) == 6
+    @test_throws ErrorException QuasiMonteCarlo.lattice_cell_index(0.1, 8)
     @test QuasiMonteCarlo.sample(1, 2, LatticeRuleSample()) == fill(0.5, 2, 1)
     # Exact cell indices keep 2048 Float16 points distinct.
     points = QuasiMonteCarlo.sample(2048, 1, LatticeRuleSample(), Float16)
