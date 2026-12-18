@@ -340,6 +340,16 @@ end
         @test all(0 .< points .< 1)
     end
     @test QuasiMonteCarlo.sample(4, 1, FaureSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
+    # At two bits, the center 7//18 of cell 3 of 9 lies nearer 3//8 than 1//2.
+    # Each coordinate must be the two-bit value nearest its exact center.
+    setprecision(BigFloat, 2) do
+        points = QuasiMonteCarlo.sample(9, 3, FaureSample(), BigFloat)
+        centers = QuasiMonteCarlo.sample(9, 3, FaureSample(), Rational{BigInt})
+        @test centers[1, 2] == 7 // 18
+        @test Rational{BigInt}(points[1, 2]) == 3 // 8
+        distance(x, center) = abs(Rational{BigInt}(x) - center)
+        @test all(distance(x, c) <= min(distance(prevfloat(x), c), distance(nextfloat(x), c)) for (x, c) in zip(points, centers))
+    end
 end
 
 @testset "(Randomized) Halton Sequence" begin
@@ -417,7 +427,7 @@ end
     @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
     @test_throws ArgumentError("points inside (0, 1) do not fit the integer type $Int") QuasiMonteCarlo.sample(1, 1, LatticeRuleSample(), Int)
     @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), AbstractFloat) == [0.125 0.625 0.375 0.875]
-    # A float beyond the exponent range of Float64 converts the exact center.
+    # A float beyond the exponent range of Float64 takes the float paths at its own precision.
     setprecision(BigFloat, 2048) do
         @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), BigFloat) == big.([1 5 3 7]) ./ 8
     end
@@ -425,18 +435,40 @@ end
 end
 
 @testset "cell_center" begin
+    exact(x) = Rational{BigInt}(x)
+    in_cell(x, index, cells) = big(index) // big(cells) <= exact(x) < (big(index) + 1) // big(cells)
+    distance(x, index, cells) = abs(exact(x) - (2big(index) + 1) // 2big(cells))
+    function nearest_in_cell(x, index, cells)
+        neighbors = (y for y in (prevfloat(x), nextfloat(x)) if in_cell(y, index, cells))
+        return in_cell(x, index, cells) && all(distance(x, index, cells) <= distance(y, index, cells) for y in neighbors)
+    end
     @test QuasiMonteCarlo.cell_center(Float64, 0, 1) == 0.5
     # Both float paths, and the edge between them at 1024 cells, give the in-cell value nearest each center.
     for cells in (1, 3, 7, 1000, 1023, 1024, 1025, 2047, 2048)
         centers = [QuasiMonteCarlo.cell_center(Float16, index, cells) for index in 0:(cells - 1)]
         @test allunique(centers)
-        exact(x) = Rational(Float64(x))
-        distance(x, index) = abs(exact(x) - (2index + 1) // 2cells)
-        in_cell(x, index) = index // cells <= exact(x) < (index + 1) // cells
-        @test all(in_cell(center, index) for (index, center) in zip(0:(cells - 1), centers))
-        neighbors = ((index, center, x) for (index, center) in zip(0:(cells - 1), centers) for x in (prevfloat(center), nextfloat(center)))
-        @test all(distance(center, index) <= distance(x, index) for (index, center, x) in neighbors if in_cell(x, index))
+        @test all(nearest_in_cell(center, index, cells) for (index, center) in zip(0:(cells - 1), centers))
     end
+    # Above 2^52 Float64 cells, `index + 1/2` rounds, so the center must come from exact integers.
+    # This cell holds two Float64 values, and the result must be the one nearer the center.
+    index, cells = 4519285300427939, 4520128030981847
+    center = QuasiMonteCarlo.cell_center(Float64, index, cells)
+    @test nearest_in_cell(center, index, cells)
+    @test count(x -> in_cell(x, index, cells), (prevfloat(center), nextfloat(center))) == 1
+    rng = Xoshiro(3)
+    random_cells = [(rand(rng, (Int64(2)^52):(cells - 1)), cells) for cells in rand(rng, (Int64(2)^52 + 1):(Int64(2)^53), 1000)]
+    @test all(nearest_in_cell(QuasiMonteCarlo.cell_center(Float64, index, cells), index, cells) for (index, cells) in random_cells)
+    # `bits2unif` reads 33 base-3 digits into Float64 cells of width 3^-33, which is below 2^-52.
+    digit_rows = [[2; 2; rand(rng, 0:2, 38)] for _ in 1:1000]
+    index_of(digits) = foldl((index, digit) -> 3index + digit, digits[1:33]; init = big(0))
+    @test all(nearest_in_cell(QuasiMonteCarlo.bits2unif(Float64, digits, 3), index_of(digits), big(3)^33) for digits in digit_rows)
+    # 2^2048 cells overflow Float64 operands; the exact quotient gives finite values inside (0, 1).
+    cells = big(2)^2048
+    @test QuasiMonteCarlo.cell_center(Float64, cells ÷ 2, cells) == 0.5
+    @test QuasiMonteCarlo.cell_center(Float64, 0, cells) == nextfloat(0.0)
+    @test QuasiMonteCarlo.cell_center(Float64, cells - 1, cells) == prevfloat(1.0)
+    @test QuasiMonteCarlo.nearest_float(Float64, 1, 3) == 1 / 3
+    @test_throws DomainError QuasiMonteCarlo.nearest_float(Float64, 3, 3)
     @test QuasiMonteCarlo.cell_center(Rational{Int}, 1, 4) == 3 // 8
     # Each of the 2048 cells holds a Float16 value, so the centers stay distinct and inside (0, 1).
     centers = [QuasiMonteCarlo.cell_center(Float16, index, 2048) for index in 0:2047]
