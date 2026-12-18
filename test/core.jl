@@ -1111,6 +1111,41 @@ end
     @test_throws ArgumentError DesignMatrix(n, d, DigitalNetSample(sobol), FixedDigitShift(shift, 8), 2)
 end
 
+"""The entries of `parent`, indexed from 0 along every axis."""
+struct ZeroBased{T, N, A <: AbstractArray{T, N}} <: AbstractArray{T, N}
+    parent::A
+end
+Base.size(array::ZeroBased) = size(array.parent)
+Base.axes(array::ZeroBased) = map(axis -> 0:(length(axis) - 1), axes(array.parent))
+Base.getindex(array::ZeroBased{T, N}, indices::Vararg{Int, N}) where {T, N} = array.parent[(indices .+ 1)...]
+
+@testset "DigitalNetSample needs one-based words of a concrete unsigned type" begin
+    C = UInt8[0x80 0x40; 0x80 0xc0]
+    # Dimension 1 starts 0, 1/2; a Float64 keeps 53 digits, so 0 is the cell midpoint 2^-54.
+    @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(C), UInt8) == [0x00 0x80]
+    @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(C)) == [2.0^-54 0.5]
+    @test axes(ZeroBased(C)) == (0:1, 0:1)
+    @test ZeroBased(C)[0, 1] == C[1, 2]
+    for bad in (ZeroBased(C), Matrix{Unsigned}(C))
+        @test_throws ArgumentError DigitalNetSample(bad)
+        # The check runs before the pad check, which needs the width of the words.
+        @test_throws ArgumentError DigitalNetSample(bad; R = DigitalShift(base = 2, pad = 8))
+        # The check runs before the scramble draws from its RNG.
+        rng = Xoshiro(6)
+        @test_throws ArgumentError QuasiMonteCarlo.scramble_generators(bad, 1, MatousekScramble(base = 2, pad = 8, rng = rng))
+        @test rand(rng) == rand(Xoshiro(6))
+    end
+    @test_throws ArgumentError("generating matrices need one-based axes, but have axes (0:1, 0:1)") DigitalNetSample(ZeroBased(C))
+    @test_throws ArgumentError(
+        "generating matrices need a concrete fixed-width unsigned element type such as UInt64, whose width sets the digit positions, but have element type Unsigned"
+    ) DigitalNetSample(Matrix{Unsigned}(C))
+    shift = UInt8[0x40, 0x80]
+    @test QuasiMonteCarlo.sample(2, 2, DigitalNetSample(C; R = FixedDigitShift(shift, 8)), UInt8) == [0x40 0xc0; 0x80 0x00]
+    for bad in (ZeroBased(shift), Vector{Unsigned}(shift))
+        @test_throws ArgumentError FixedDigitShift(bad, 8)
+    end
+end
+
 """The digits `(M a + c) mod base` of each column `a` of `digits`, from scalar sums over the entries of `M`."""
 function affine_reference(digits, M, c, base)
     return [mod(sum(M[k, l] * digits[l, i] for l in axes(M, 2)) + c[k], base) for k in axes(digits, 1), i in axes(digits, 2)]

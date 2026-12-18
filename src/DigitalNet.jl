@@ -14,6 +14,9 @@ the leading `m` columns do.
 
 `sample(n, d, DigitalNetSample(generating_matrices))` requires
 `d ≤ size(generating_matrices, 1)` and `n ≤ 2^size(generating_matrices, 2)`.
+`generating_matrices` must have one-based axes and a concrete unsigned element type, such
+as `UInt64`. The width of that type sets the digit positions. Other matrices throw an
+`ArgumentError`.
 
 The randomization `R` acts on the digit words of the points:
 
@@ -37,7 +40,8 @@ A [`DesignMatrix`](@ref) of a scramble gives the matrices of successive `sample`
 # Fields
 
 - `generating_matrices::AbstractMatrix{<:Unsigned}`: Left-aligned generating-matrix
-  columns, one row per dimension and one column per bit of the point index.
+  columns, one row per dimension and one column per bit of the point index, with one-based
+  axes and a concrete element type.
 - `R::RandomizationMethod = NoRand()`: Randomization applied to the digital net.
 
 # Examples
@@ -71,6 +75,7 @@ struct DigitalNetSample{M <: AbstractMatrix{<:Unsigned}, RM <: RandomizationMeth
     generating_matrices::M
     R::RM
     function DigitalNetSample(generating_matrices::M, R::RM) where {M <: AbstractMatrix{<:Unsigned}, RM <: RandomizationMethod}
+        check_digit_words(generating_matrices, "generating matrices")
         check_net_randomization(R, eltype(M))
         return new{M, RM}(generating_matrices, R)
     end
@@ -87,6 +92,8 @@ A fixed digit shift of a [`DigitalNetSample`](@ref): `words[s]` is a left-aligne
 into every point of dimension `s`, and each point keeps its `pad` leading digits. It draws
 nothing, so every `sample` gives the same points. [`scramble_generators`](@ref) returns a
 net with one, which samples the points of a scramble from the few kilobytes it is held in.
+`words` must have one-based axes and a concrete unsigned element type, such as `UInt64`.
+Other vectors throw an `ArgumentError`.
 
 # Examples
 
@@ -104,6 +111,7 @@ struct FixedDigitShift{V <: AbstractVector{<:Unsigned}} <: RandomizationMethod
     words::V
     pad::Int
     function FixedDigitShift(words::V, pad::Integer) where {V <: AbstractVector{<:Unsigned}}
+        check_digit_words(words, "digit shift words")
         check_pad(pad, eltype(V))
         return new{V}(words, Int(pad))
     end
@@ -289,6 +297,8 @@ The net of the first `d` dimensions of a base-2 digital net, scrambled by the
 `MatousekScramble` or `DigitalShift` `R`, as a [`DigitalNetSample`](@ref) with a
 [`FixedDigitShift`](@ref). It samples the points that `R` gives for the same draws, and
 holds only the scrambled generating matrices and shifts. See `scrambled_columns`.
+`generating_matrices` must have one-based axes and a concrete unsigned element type, as for
+`DigitalNetSample`. Other matrices throw an `ArgumentError` before any draw from `R.rng`.
 
 # Examples
 
@@ -308,6 +318,7 @@ true
 function scramble_generators(
         generating_matrices::AbstractMatrix{<:Unsigned}, d::Integer, R::DigitalMatrixScramble
     )
+    check_digit_words(generating_matrices, "generating matrices")
     columns, shifts = scrambled_columns(generating_matrices, d, R)
     return DigitalNetSample(columns, FixedDigitShift(shifts, R.pad))
 end
@@ -363,6 +374,23 @@ check_net_randomization(::RandomizationMethod, ::Type{<:Unsigned}) = nothing
 check_net_randomization(R::ScrambleMethod, ::Type{<:Unsigned}) = check_base_two(R)
 check_net_randomization(R::DigitScramble, ::Type{U}) where {U <: Unsigned} = check_word_scramble(R, U)
 check_net_randomization(R::FixedDigitShift, ::Type{U}) where {U <: Unsigned} = check_pad(R.pad, U)
+
+"""
+    check_digit_words(words::AbstractArray{<:Unsigned}, name)
+
+Throw an `ArgumentError` unless `words` has one-based axes and a concrete, fixed-width
+unsigned element type. The width of that type sets the position of each left-aligned digit,
+and the algorithms address rows, columns and shifts by their position.
+"""
+function check_digit_words(words::AbstractArray{<:Unsigned}, name::AbstractString)
+    if !isbitstype(eltype(words))
+        throw(ArgumentError("$name need a concrete fixed-width unsigned element type such as UInt64, whose width sets the digit positions, but have element type $(eltype(words))"))
+    end
+    if Base.has_offset_axes(words)
+        throw(ArgumentError("$name need one-based axes, but have axes $(axes(words))"))
+    end
+    return
+end
 
 """Throw an `ArgumentError` unless the scramble `R` has base 2 and its `pad` digits fit in a `U`."""
 function check_word_scramble(R::ScrambleMethod, ::Type{U}) where {U <: Unsigned}
