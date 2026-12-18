@@ -603,6 +603,47 @@ end
     end
 end
 
+"""Return the exact target of `bits2unif`: the midpoint `(2 index + 1) / (2 base^pad)` of the cell of all digits."""
+function digit_target(bits, base::Integer)
+    index = foldl((index, digit) -> index * big(base) + digit, bits; init = big(0))
+    return (2index + 1) // (2 * big(base)^length(bits))
+end
+
+"""Return whether the cell `[index, index + 1) / cells` holds a value of `T` inside ]0, 1[."""
+function holds_value(::Type{T}, index::Integer, cells::Integer) where {T <: AbstractFloat}
+    # The least positive BigFloat has a huge exponent, so compare it without a Rational.
+    index == 0 && return nextfloat(zero(T)) * big(cells) < 1
+    lower_edge = index // big(cells)
+    # Find the least value of T at or above the lower edge.
+    value = T(BigFloat(index) / BigFloat(cells))
+    while Rational{BigInt}(value) < lower_edge
+        value = nextfloat(value)
+    end
+    while prevfloat(value) > 0 && Rational{BigInt}(prevfloat(value)) >= lower_edge
+        value = prevfloat(value)
+    end
+    return value < 1 && Rational{BigInt}(value) < (index + 1) // big(cells)
+end
+
+"""
+Return whether `bits2unif(T, bits, base)` meets its contract against exact rational arithmetic.
+The result lies in ]0, 1[, and in its kept cell when that cell holds a value of `T`.
+No allowed neighbor lies nearer the exact target. The allowed values are consecutive, so the neighbors suffice.
+"""
+function decodes_to_nearest(::Type{T}, bits, base::Integer) where {T <: AbstractFloat}
+    decoded = QuasiMonteCarlo.bits2unif(T, bits, base)
+    target = digit_target(bits, base)
+    # The first m digits with base^m ≤ maxintfloat(T), or the first digit if m = 0.
+    kept = max(count(digits -> big(base)^digits <= maxintfloat(T), 1:length(bits)), min(length(bits), 1))
+    index = foldl((index, digit) -> index * big(base) + digit, bits[1:kept]; init = big(0))
+    cells = big(base)^kept
+    in_cell = holds_value(T, index, cells)
+    allowed(value) = 0 < value < 1 && (!in_cell || index <= cells * Rational{BigInt}(value) < index + 1)
+    distance(value) = abs(Rational{BigInt}(value) - target)
+    return decoded isa T && allowed(decoded) &&
+        all(!allowed(neighbor) || distance(decoded) <= distance(neighbor) for neighbor in (prevfloat(decoded), nextfloat(decoded)))
+end
+
 @testset "bits2unif keeps every digit cell that the float type can hold" begin
     # All 2048 cells of an 11-digit binary grid hold a Float16 value in (0, 1).
     grid = reshape(Float16.(0:2047) ./ Float16(2048), 1, :)
@@ -616,31 +657,68 @@ end
     @test all(0 .< decoded .< 1)
     @test floor.(Int, 1031 .* Float64.(decoded)) == 0:1030
     @test [QuasiMonteCarlo.round_into_cell(Float16, 2047, 2048), QuasiMonteCarlo.round_into_cell(Float16, 0, 2048)] == Float16[1 - 2.0^-11, 2.0^-12]
-    @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 0, 4096)
+    # 4096 cells are more than Float16 holds near 1, but the center 2^-13 of the first cell is a Float16 value.
+    @test QuasiMonteCarlo.round_into_cell(Float16, 0, 4096) == Float16(2.0^-13)
     @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 3, 3)
-    @test_throws DomainError QuasiMonteCarlo.bits2unif(Float16, [1], 2053)
-    # The midpoint of [0.5 + 2^-53, 0.5 + 2^-52) ties to its upper edge in Float64.
+    @test_throws DomainError QuasiMonteCarlo.bits2unif(Float16, [0, 2], 2)
+    # The midpoint of [0.5 + 2^-53, 0.5 + 2^-52) is halfway between two Float64 values, and the cell holds only the lower one.
     @test QuasiMonteCarlo.bits2unif(Float64, [1; zeros(Int, 51); 1], 2) == 0.5 + 2.0^-53
-    # Digits past b^m = maxintfloat(T) are ignored, so 1024 zero bits give the 53-digit cell midpoint.
-    @test QuasiMonteCarlo.bits2unif(Float64, zeros(Int, 1024), 2) == 2.0^-54
+    # Float64 holds the midpoint 2^-1025 of the cell of 1024 zero bits.
+    @test QuasiMonteCarlo.bits2unif(Float64, zeros(Int, 1024), 2) == ldexp(1.0, -1025)
     @test QuasiMonteCarlo.bits2unif(Float32, [0; ones(Int, 31)], 2) == prevfloat(0.5f0)
 end
 
-@testset "bits2unif puts each point in its exact leading-digit cell" begin
+@testset "A zero digit shift keeps every Float16 point that Float16 holds" begin
+    # Base 2048 keeps one digit in Float16 (2048 = maxintfloat), but Float16 holds these points near 0.
+    points = Float16[0, 2.0^-22, 2.0^-21, 2.0^-20]
+    # Each point is the left edge of its two-digit cell of width 2^-22.
+    decoded = [QuasiMonteCarlo.bits2unif(Float16, QuasiMonteCarlo.unif2bits(point, 2048; pad = 2), 2048) for point in points]
+    @test decoded == points .+ Float16(2.0^-23)
+end
+
+@testset "bits2unif rounds to the nearer value from the exact cell midpoint" begin
+    # Cell 5287101613674243 of 3^33: Float64 cannot hold index + 1/2, and the rounded half picked the farther value.
+    index = 5287101613674243
+    @test decodes_to_nearest(Float64, reverse(digits(index; base = 3, pad = 33)), 3)
+    # The same error at 8 bits: cell 149 of 3^5.
+    setprecision(BigFloat, 8) do
+        @test decodes_to_nearest(BigFloat, reverse(digits(149; base = 3, pad = 5)), 3)
+    end
+end
+
+@testset "A base above maxintfloat(T) keeps each first-digit cell that holds a value" begin
+    base = 2053 # maxintfloat(Float16) = 2048
+    cell_holds = [holds_value(Float16, digit, base) for digit in 0:(base - 1)]
+    @test !all(cell_holds) # some cells near 1 hold no Float16 value
+    @test all(decodes_to_nearest(Float16, [digit], base) for digit in 0:(base - 1))
+    decoded = [QuasiMonteCarlo.bits2unif(Float16, [digit], base) for digit in 0:(base - 1)]
+    @test all(floor(Int, base * Rational{BigInt}(decoded[digit + 1])) == digit for digit in 0:(base - 1) if cell_holds[digit + 1])
+    # A seeded public call: DigitalShift draws one shift digit, which becomes the digit of the zero point.
+    point = randomize(zeros(Float16, 1, 1), DigitalShift(base = base, pad = 1, rng = Xoshiro(1)))
+    shift = only(rand(Xoshiro(1), 0:(base - 1), 1))
+    @test point isa Matrix{Float16}
+    @test decodes_to_nearest(Float16, [shift], base) && only(point) == QuasiMonteCarlo.bits2unif(Float16, [shift], base)
+    @test !cell_holds[shift + 1] || floor(Int, base * Rational{BigInt}(only(point))) == shift
+end
+
+@testset "bits2unif puts each point in its exact leading-digit cell, nearest its target" begin
     # Float64(1/3) < 1/3, so a sum of digit weights puts 0.1000…₃ in the first third.
     thirds = [3 * Rational{BigInt}(QuasiMonteCarlo.bits2unif(Float64, [digit; zeros(Int, 63)], 3)) for digit in 0:2]
     @test all(0:2 .<= thirds .< 1:3)
     rng = Xoshiro(197)
-    for T in (Float16, Float32, Float64), base in (2, 3, 5, 10, 1031), trial in 1:400
+    for T in (Float16, Float32, Float64), base in (2, 3, 5, 10, 1031, 2053), trial in 1:400
         pad = rand(rng, 1:70)
         bits = rand(rng, 0:(base - 1), pad)
         # Values near a cell edge: a run of top or bottom digits after a random prefix.
         trial % 2 == 0 && (bits[rand(rng, 1:pad):end] .= rand(rng, (0, base - 1)))
-        point = Rational{BigInt}(QuasiMonteCarlo.bits2unif(T, bits, base))
-        resolved = count(digits -> big(base)^digits <= maxintfloat(T), 1:pad)
-        index = sum(big(bits[j]) * big(base)^(resolved - j) for j in 1:resolved; init = big(0))
-        cells = big(base)^resolved
-        @test 0 < point < 1 && index <= point * cells < index + 1
+        # Values near 0 or 1: a run of bottom or top digits first.
+        trial % 4 == 1 && (bits[1:rand(rng, 1:pad)] .= rand(rng, (0, base - 1)))
+        @test decodes_to_nearest(T, bits, base)
+    end
+    setprecision(BigFloat, 8) do
+        for base in (2, 3, 5), trial in 1:100
+            @test decodes_to_nearest(BigFloat, rand(rng, 0:(base - 1), rand(rng, 1:20)), base)
+        end
     end
 end
 

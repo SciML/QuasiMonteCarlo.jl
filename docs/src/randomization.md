@@ -61,6 +61,16 @@ ScrambleMethod
 
 The `pad` is generally chosen as $\gtrsim \log_b(n)$.
 
+A scramble gives `pad` digits for each coordinate. The coordinate is the midpoint of the cell of all `pad` digits.
+In a float type `T`, the result is the value of `T` nearest this midpoint, with these limits:
+
+  - The result keeps the cell of its first `m` digits, with `m` the largest count where $b^m \le$ `maxintfloat(T)`. Each such cell holds a value of `T`.
+  - Deeper cells near 1 can be narrower than the spacing of `T`, so the result can leave them.
+  - A base above `maxintfloat(T)` gives `m = 0`. The result then keeps its first-digit cell when that cell holds a value of `T`. Near 1, some first-digit cells hold no value of `T`. For example, `maxintfloat(Float16)` is 2048.
+  - The result lies strictly inside $(0, 1)$.
+
+The built-in samplers build the unscrambled points in at least `Float64`, so a narrow `T` keeps every digit of the points until the scramble decodes them.
+
 !!! warning
     
     In principle, the base `b` used for scrambling methods `ScramblingMethods(b, pad, rng)` can be an arbitrary integer.
