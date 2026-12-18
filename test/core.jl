@@ -1020,6 +1020,33 @@ end
     @test_throws ArgumentError DesignMatrix(n, d + 1, DigitalNetSample(sobol), scramble(), 2)
 end
 
+@testset "A DigitalNetSample design matrix with Shift rejects unsigned words as direct sampling does" begin
+    C = UInt8[0x80 0x40; 0x80 0xc0]
+    R = Shift(rng = Xoshiro(1))
+    shifted = DigitalNetSample(C; R)
+    direct_error = try
+        QuasiMonteCarlo.sample(4, 2, shifted, UInt8)
+    catch error
+        error
+    end
+    @test direct_error isa ArgumentError
+    # Each form rejects the unsigned type with the message of direct sampling.
+    @test_throws direct_error DesignMatrix(4, 2, DigitalNetSample(C), R, 2, UInt8)
+    @test_throws direct_error DesignMatrix(4, 2, shifted, 2, UInt8)
+    @test_throws direct_error generate_design_matrices(4, 2, shifted, 2, UInt8)
+    # The check runs before the shift draws from its RNG.
+    rng = Xoshiro(4)
+    @test_throws ArgumentError generate_design_matrices(4, 2, DigitalNetSample(C; R = Shift(; rng)), 2, UInt8)
+    @test rand(rng) == rand(Xoshiro(4))
+    # The first float design matrix is the direct sample from the same seed.
+    for T in (Float16, Float32, Float64)
+        direct = QuasiMonteCarlo.sample(4, 2, DigitalNetSample(C; R = Shift(rng = Xoshiro(2))), T)
+        @test first(DesignMatrix(4, 2, DigitalNetSample(C), Shift(rng = Xoshiro(2)), 2, T)) == direct
+        @test first(DesignMatrix(4, 2, DigitalNetSample(C; R = Shift(rng = Xoshiro(2))), 2, T)) == direct
+        @test first(generate_design_matrices(4, 2, DigitalNetSample(C; R = Shift(rng = Xoshiro(2))), 2, T)) == direct
+    end
+end
+
 @testset "DigitalNetSample: empty requests and invalid dimensions" begin
     d = 4
     sobol = SobolSeq(d).m .<< (32 .- (1:32)')

@@ -242,6 +242,12 @@ end
 ## Shift
 initialize(n, d, sampler, R::Shift, T::DataType = Float64) = unrandomized_points(n, d, sampler, T)
 
+function initialize(n, d, sampler::DigitalNetSample, R::Shift, T::DataType = Float64)
+    # A shift of digit words would keep only their zero fractional parts; reject it before any draw.
+    check_float_randomization(T, R)
+    return unrandomized_points(n, d, sampler, T)
+end
+
 ## Distribution
 function initialize(n, d, D::RandomSample, T::DataType = Float64)
     # Generate unrandomized sequence

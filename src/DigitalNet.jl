@@ -179,10 +179,21 @@ function net_sample(::Type{T}, n::Integer, d::Integer, C::AbstractMatrix{<:Unsig
 end
 
 function net_sample(::Type{T}, n::Integer, d::Integer, C::AbstractMatrix{<:Unsigned}, R::RandomizationMethod) where {T}
+    check_float_randomization(T, R)
+    return randomize(net_sample(T, n, d, C, NoRand()), R)
+end
+
+"""
+    check_float_randomization(T, R::RandomizationMethod)
+
+Throw an `ArgumentError` if `T` is unsigned. `R` is not a `WordRandomization`, so it acts on
+floats, and the fractional part of a digit word is zero.
+"""
+function check_float_randomization(::Type{T}, R::RandomizationMethod) where {T}
     if T <: Unsigned
         throw(ArgumentError("digit words support NoRand, FixedDigitShift, OwenScramble, MatousekScramble and DigitalShift, not $(typeof(R))"))
     end
-    return randomize(net_sample(T, n, d, C, NoRand()), R)
+    return
 end
 
 """
