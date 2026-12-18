@@ -48,7 +48,8 @@ const ANY_SIZE_SAMPLERS = QuasiMonteCarlo.SamplingAlgorithm[
     GridSample(), SobolSample(), LatticeRuleSample(), HaltonSample(), GoldenSample(),
     KroneckerSample(), RandomSample(), LatinHypercubeSample(), RandomizedHaltonSample(),
 ]
-const DETERMINISTIC_SAMPLERS = filter(s -> s isa QuasiMonteCarlo.DeterministicSamplingAlgorithm, ANY_SIZE_SAMPLERS)
+# GridSample draws from the n + 1 grid points of [0, 1], 0 and 1 included, so it stays in the closed box.
+const OPEN_BOX_SAMPLERS = filter(s -> s isa QuasiMonteCarlo.DeterministicSamplingAlgorithm && !(s isa GridSample), ANY_SIZE_SAMPLERS)
 const ALL_SAMPLERS = QuasiMonteCarlo.SamplingAlgorithm[ANY_SIZE_SAMPLERS..., FaureSample()]
 
 inside_open_box(points) = all(x -> 0 < x < 1, points)
@@ -68,7 +69,7 @@ end
 
 @testset "samplers: property: valid sizes give n points inside the open unit box" begin
     @property max_examples = 300 function any_size_inside(
-            sampler = Data.SampledFrom(DETERMINISTIC_SAMPLERS), n = SIZES, d = Data.Integers(1, 8)
+            sampler = Data.SampledFrom(OPEN_BOX_SAMPLERS), n = SIZES, d = Data.Integers(1, 8)
         )
         points = QuasiMonteCarlo.sample(n, d, sampler)
         return size(points) == (d, n) && inside_open_box(points)
