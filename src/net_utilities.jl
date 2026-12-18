@@ -202,8 +202,10 @@ Return the center `(index + 1/2) / cells` of cell `index` of the `cells` equal c
   - A `Float16`, `Float32`, `Float64` or `BigFloat` with a value in every cell (`cells ≤ maxintfloat(T)`) gives the value nearest the center inside the cell.
     Distinct cells thus give distinct values.
   - A float of these types too coarse for the cells gives the correctly rounded center, clamped into `(0, 1)`. Neighboring cells can share it.
+  - A complex `T` takes the center in `real(T)`, with a zero imaginary part.
   - An integer `T` cannot hold a point inside `(0, 1)`, so it throws an `ArgumentError`.
-  - Other types, abstract float types included, convert the exact rational center.
+  - A rational `T` whose integer type cannot hold the reduced denominator of the center throws an `ArgumentError`.
+  - Other types, and abstract float types, convert the exact rational center.
 
 # Examples
 
@@ -218,9 +220,12 @@ Float16(0.9995)
 
 julia> QuasiMonteCarlo.cell_center(Rational{Int32}, 1, 4)
 3//8
+
+julia> QuasiMonteCarlo.cell_center(ComplexF64, 1, 4)
+0.375 + 0.0im
 ```
 """
-function cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Real}
+function cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Number}
     0 <= index < cells || throw(DomainError((index, cells), "the cell index must lie in 0:(cells - 1)"))
     return _cell_center(T, index, cells)
 end
@@ -232,8 +237,14 @@ function _cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Uni
     # Rounding the operands first fails here: Float64 gives `Inf / Inf` for 2^2048 cells, and Julia 1.10 converts a Rational to Float16 that way too.
     return clamp(nearest_float(T, 2widen(index) + 1, 2widen(cells)), nextfloat(zero(T)), prevfloat(one(T)))
 end
+_cell_center(::Type{Complex{T}}, index::Integer, cells::Integer) where {T <: Real} = Complex{T}(_cell_center(T, index, cells))
 _cell_center(::Type{T}, ::Integer, ::Integer) where {T <: Integer} = throw(ArgumentError("points inside (0, 1) do not fit the integer type $T"))
-_cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Real} = T(exact_cell_center(index, cells))
+function _cell_center(::Type{Rational{S}}, index::Integer, cells::Integer) where {S <: Integer}
+    center = exact_cell_center(index, cells)
+    Base.hastypemax(S) && denominator(center) > typemax(S) && throw(ArgumentError("the cell center $center does not fit the type $(Rational{S})"))
+    return Rational{S}(center)
+end
+_cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Number} = T(exact_cell_center(index, cells))
 
 """
     exact_cell_center(index::Integer, cells::Integer) -> Rational

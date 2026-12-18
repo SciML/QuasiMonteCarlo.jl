@@ -340,6 +340,12 @@ end
         @test all(0 .< points .< 1)
     end
     @test QuasiMonteCarlo.sample(4, 1, FaureSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
+    # A complex type takes each center in its real type, with a zero imaginary part.
+    points = QuasiMonteCarlo.sample(4, 2, FaureSample(), ComplexF64)
+    @test eltype(points) == ComplexF64
+    @test all(iszero ∘ imag, points)
+    @test all(sort(real.(row)) == [1, 3, 5, 7] ./ 8 for row in eachrow(points))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(4, 2, FaureSample(), Complex{Int})
     # At two bits, the center 7//18 of cell 3 of 9 lies nearer 3//8 than 1//2.
     # Each coordinate must be the two-bit value nearest its exact center.
     setprecision(BigFloat, 2) do
@@ -426,7 +432,16 @@ end
     # Types other than floats take the exact center, and integers cannot hold it.
     @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), Rational{Int32}) == [1 // 8 5 // 8 3 // 8 7 // 8]
     @test_throws ArgumentError("points inside (0, 1) do not fit the integer type $Int") QuasiMonteCarlo.sample(1, 1, LatticeRuleSample(), Int)
+    # 64 points need the denominator 128, which Int8 cannot hold.
+    @test QuasiMonteCarlo.sample(2, 1, LatticeRuleSample(), Rational{Int8}) == [1 // 4 3 // 4]
+    @test_throws ArgumentError QuasiMonteCarlo.sample(64, 1, LatticeRuleSample(), Rational{Int8})
     @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), AbstractFloat) == [0.125 0.625 0.375 0.875]
+    # A complex type takes each center in its real type, with a zero imaginary part.
+    points = QuasiMonteCarlo.sample(4, 2, LatticeRuleSample(), ComplexF64)
+    @test eltype(points) == ComplexF64
+    @test real.(points) == QuasiMonteCarlo.sample(4, 2, LatticeRuleSample())
+    @test all(iszero ∘ imag, points)
+    @test all(sort(real.(row)) == [1, 3, 5, 7] ./ 8 for row in eachrow(points))
     # A float beyond the exponent range of Float64 takes the float paths at its own precision.
     setprecision(BigFloat, 2048) do
         @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), BigFloat) == big.([1 5 3 7]) ./ 8
@@ -469,6 +484,11 @@ end
     @test QuasiMonteCarlo.cell_center(Float64, cells - 1, cells) == prevfloat(1.0)
     @test QuasiMonteCarlo.nearest_float(Float64, 1, 3) == 1 / 3
     @test_throws DomainError QuasiMonteCarlo.nearest_float(Float64, 3, 3)
+    # Complex types take the center in their real type. Narrow rationals cannot hold it.
+    @test QuasiMonteCarlo.cell_center(ComplexF32, 1, 4) === ComplexF32(0.375)
+    @test QuasiMonteCarlo.cell_center(Rational{Int8}, 31, 32) == 63 // 64
+    @test_throws ArgumentError QuasiMonteCarlo.cell_center(Rational{Int8}, 63, 64)
+    @test QuasiMonteCarlo.cell_center(Rational{BigInt}, 3, 9) == 7 // 18
     @test QuasiMonteCarlo.cell_center(Rational{Int}, 1, 4) == 3 // 8
     # Each of the 2048 cells holds a Float16 value, so the centers stay distinct and inside (0, 1).
     centers = [QuasiMonteCarlo.cell_center(Float16, index, 2048) for index in 0:2047]
