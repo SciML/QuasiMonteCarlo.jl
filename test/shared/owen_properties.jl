@@ -21,7 +21,7 @@ end
 @testset "OwenScramble: property: scramble keeps shared leading digits" begin
     raw_digits = Data.Vectors(Data.Integers{UInt8}(); min_size = 12, max_size = 12)
     report = @check record = false function keeps_shared_digits(
-            base = Data.SampledFrom((2, 3, 5, 7)), pad = Data.Integers(1, 12), shared = Data.Integers(0, 12),
+            base = Data.SampledFrom((2, 3, 4, 5, 6, 7, 10)), pad = Data.Integers(1, 12), shared = Data.Integers(0, 12),
             x_raw = raw_digits, y_raw = raw_digits, seed = Data.Integers{UInt32}()
         )
         x = Int.(x_raw[1:pad] .% base)
