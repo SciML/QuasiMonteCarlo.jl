@@ -410,7 +410,9 @@ end
         @test centers[1, 2] == 7 // 18
         @test Rational{BigInt}(points[1, 2]) == 3 // 8
         distance(x, center) = abs(Rational{BigInt}(x) - center)
-        @test all(distance(x, c) <= min(distance(prevfloat(x), c), distance(nextfloat(x), c)) for (x, c) in zip(points, centers))
+        nearest(x, center) = distance(x, center) <= min(distance(prevfloat(x), center), distance(nextfloat(x), center))
+        # The center 17//18 rounds to 1, which samples exclude, so it takes the largest value below 1.
+        @test all(nearest(x, c) || (x == prevfloat(one(x)) && nearest(one(x), c)) for (x, c) in zip(points, centers))
     end
 end
 
