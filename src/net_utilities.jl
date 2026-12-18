@@ -230,7 +230,7 @@ function cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Numb
     return _cell_center(T, index, cells)
 end
 
-function _cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Union{Base.IEEEFloat, BigFloat}}
+function _cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Union{Float16, Float32, Float64, BigFloat}}
     # `T(index) + 1/2` is exact. With p = precision(T), the quotient rounds once, by at most 2^-(p + 1), inside a half-width of at least 2^-p.
     cells <= maxintfloat(T) / 2 && return (T(index) + one(T) / 2) / T(cells)
     cells <= maxintfloat(T) && return round_into_cell(T, index, cells)
@@ -241,7 +241,8 @@ _cell_center(::Type{Complex{T}}, index::Integer, cells::Integer) where {T <: Rea
 _cell_center(::Type{T}, ::Integer, ::Integer) where {T <: Integer} = throw(ArgumentError("points inside (0, 1) do not fit the integer type $T"))
 function _cell_center(::Type{Rational{S}}, index::Integer, cells::Integer) where {S <: Integer}
     center = exact_cell_center(index, cells)
-    Base.hastypemax(S) && denominator(center) > typemax(S) && throw(ArgumentError("the cell center $center does not fit the type $(Rational{S})"))
+    # `% S` wraps the denominator into `S`, so it stays equal only when `S` holds it.
+    denominator(center) % S == denominator(center) || throw(ArgumentError("the cell center $center does not fit the type $(Rational{S})"))
     return Rational{S}(center)
 end
 _cell_center(::Type{T}, index::Integer, cells::Integer) where {T <: Number} = T(exact_cell_center(index, cells))
