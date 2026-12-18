@@ -1,6 +1,7 @@
 .DS_Store
 /Manifest.toml
 /dev/
+/test/SuppositionDB/
 
 .vscode/
 docs/Manifest.toml
