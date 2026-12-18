@@ -59,11 +59,10 @@ function sample(n::Integer, d::Integer, S::LatticeRuleSample, T = Float64)
     lattice = _lattice_rule(d)
     n <= length(lattice) || throw(ArgumentError("LatticeRuleSample holds at most $(length(lattice)) points in $d dimensions, but $n were requested"))
     cells = nextpow(2, n)
-    indices = Matrix{Int64}(undef, d, n)
-    for k in 0:(n - 1)
-        indices[:, k + 1] .= lattice_cell_index.(LatticeRules.getpoint(lattice, k), cells)
-    end
-    return randomize(cell_center.(T, indices, cells), S.R)
+    # `lattice[0:(n - 1)]` calls `getpoint` for each point inside one method compiled for the
+    # lattice type. The dimension is a type parameter, so a loop here would dispatch per point.
+    coordinates = reduce(hcat, lattice[0:(n - 1)])
+    return randomize(cell_center.(T, lattice_cell_index.(coordinates, cells), cells), S.R)
 end
 
 """
