@@ -454,6 +454,10 @@ end
         @test QuasiMonteCarlo.sample(4, 1, LatticeRuleSample(), BigFloat) == big.([1 5 3 7]) ./ 8
     end
     @test_throws ArgumentError QuasiMonteCarlo.sample(2^20 + 1, 2, LatticeRuleSample())
+    # A narrow or Boolean point count gives the points of the same `Int` count. The cell counts 128, 256 and 32768 do not fit the narrow types.
+    for n in (true, Int8(65), UInt8(200), Int16(20_000))
+        @test QuasiMonteCarlo.sample(n, 2, LatticeRuleSample()) == QuasiMonteCarlo.sample(Int(n), 2, LatticeRuleSample())
+    end
 end
 
 @testset "cell_center" begin
