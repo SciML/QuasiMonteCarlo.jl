@@ -158,6 +158,13 @@ end
     @test allunique(QuasiMonteCarlo.sample(2048, 1, GridSample(), Float16))
     @test QuasiMonteCarlo.sample(4, 1, GridSample(), Rational{Int32}) == [1 // 8 3 // 8 5 // 8 7 // 8]
     @test_throws ArgumentError QuasiMonteCarlo.sample(4, 1, GridSample(), Int)
+    # 64 cells need the denominator 128, which Int8 cannot hold.
+    @test_throws ArgumentError QuasiMonteCarlo.sample(64, 1, GridSample(), Rational{Int8})
+    # A complex type takes each center in its real type, with a zero imaginary part.
+    points = QuasiMonteCarlo.sample(4, 2, GridSample(), ComplexF64)
+    @test eltype(points) == ComplexF64
+    @test real.(points) == QuasiMonteCarlo.sample(4, 2, GridSample())
+    @test all(iszero ∘ imag, points)
     # Scaling a full grid keeps its exact mean and variance.
     lb, ub = [-1.0, 10.0], [3.0, 12.0]
     s = QuasiMonteCarlo.sample(64, lb, ub, GridSample())

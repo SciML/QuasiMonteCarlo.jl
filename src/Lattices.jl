@@ -4,8 +4,13 @@
 
 A tensor grid in the unit box. `sample(n, d, GridSample())` needs `n = m^d` points, with an
 integer `m`. It splits each axis into `m` equal cells and returns the centers of the `m^d`
-cells, so no coordinate is 0 or 1 before randomization. The first axis changes fastest:
-point `j`, counted from 0, lies in cell `digits(j; base = m)[i]` on axis `i`.
+cells. With `R = NoRand()`, the default floating-point samples are strictly inside `(0, 1)`.
+Randomization is applied to the centered points. The first axis changes fastest: point `j`,
+counted from 0, lies in cell `digits(j; base = m)[i]` on axis `i`.
+
+The output type `T` converts each center as `QuasiMonteCarlo.cell_center` does. Float types
+and complex float types work. An integer type, or a rational type whose integer type cannot
+hold the reduced center denominator (at most `2m`), throws an `ArgumentError`.
 
 `GridSample(rng)` is `GridSample(Shift(rng = rng))`. The shift moves the whole grid by one
 uniform vector, with wraparound: a Cranley–Patterson rotation. Each shifted point is uniform
