@@ -256,6 +256,10 @@ bounds form maps every coordinate to its corresponding interval `[lb[i], ub[i]]`
 - An exception from the selected sampler if `n`, `d`, or `num_mats` is invalid
   in the unit-box form.
 
+!!! compat "QuasiMonteCarlo 0.6"
+    These exception types need QuasiMonteCarlo 0.6. Earlier versions throw
+    `AssertionError` for each check in the bounds form.
+
 # Examples
 
 ```jldoctest
