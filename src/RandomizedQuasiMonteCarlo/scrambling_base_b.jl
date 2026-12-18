@@ -439,11 +439,14 @@ end
     scramble_columns(points, R::ScrambleMethod, ::Type{U}, scramble_word)
 
 `randomize_words!` for a `d × n` matrix, one point per column, so that `randomize` does not transpose.
+A destination that is not strided goes through the transposed interface instead.
+Writing a sparse matrix one point at a time moves the column pointers of every later point.
 """
 function scramble_columns(
         points::AbstractMatrix{T}, R::ScrambleMethod, ::Type{U}, scramble_word::F
     ) where {T <: MachineFloat, U <: Unsigned, F}
     random_points = similar(points, axes(points))
+    random_points isa StridedMatrix || return invoke(randomize_scramble, Tuple{Any, ScrambleMethod}, points, R)
     Base.require_one_based_indexing(random_points, points)
     seed = rand(R.rng, UInt64)
     isempty(points) && return random_points

@@ -1,5 +1,6 @@
 using QuasiMonteCarlo, Random, Statistics, Test
 using Primes: prevprime
+using SparseArrays: SparseMatrixCSC, sparse
 
 """
     shared_digits(x::AbstractVector{<:Integer}, y::AbstractVector{<:Integer}) -> Int
@@ -131,6 +132,17 @@ end
     for child in 1:3
         cells = [(multiplier, scrambled[2, child]) for (multiplier, scrambled) in zip(multipliers, scrambles)]
         @test all(abs(count(==((multiplier, shift)), cells) / length(seeds) - 1 / 6) < 4 * sqrt(5 / 36 / length(seeds)) for multiplier in 1:2, shift in 0:2)
+    end
+end
+
+@testset "base-2 scrambles of a wide sparse matrix match the dense ones and stay sparse" begin
+    # One stored coordinate per point, and three zero coordinates.
+    points = sparse(fill(1, 1024), 1:1024, vec(QuasiMonteCarlo.sample(1024, 1, SobolSample())), 4, 1024)
+    for Scramble in (OwenScramble, LaineKarrasScramble)
+        scramble() = Scramble(base = 2, pad = 16, rng = Xoshiro(19))
+        scrambled = randomize(points, scramble())
+        @test scrambled isa SparseMatrixCSC
+        @test scrambled == randomize(Matrix(points), scramble())
     end
 end
 
