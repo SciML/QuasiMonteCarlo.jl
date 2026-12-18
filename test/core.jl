@@ -244,14 +244,27 @@ cell_indices(points::AbstractVector{<:Real}, n::Integer) = [floor(Int, n * Ratio
     @test all(sort(cell_indices(points, n)) == 0:(n - 1) for points in first_coordinates)
 end
 
-"""Scramble that implements only the public `randomize` method."""
-struct ReversingScramble <: QuasiMonteCarlo.ScrambleMethod end
+"""Scramble that implements only the public `randomize` method, with the fields of every `ScrambleMethod`."""
+Base.@kwdef struct ReversingScramble <: QuasiMonteCarlo.ScrambleMethod
+    base::Int = 2
+    pad::Int = 32
+    rng::AbstractRNG = Xoshiro(1)
+end
 QuasiMonteCarlo.randomize(points, ::ReversingScramble) = reverse(points; dims = 2)
 
 @testset "A custom ScrambleMethod with only `randomize` samples in its requested type" begin
     plain = QuasiMonteCarlo.sample(8, 2, SobolSample(), Float32)
     points = QuasiMonteCarlo.sample(8, 2, SobolSample(R = ReversingScramble()), Float32)
     @test points isa Matrix{Float32} && points == reverse(plain; dims = 2)
+end
+
+@testset "A scrambled Float16 Sobol sample reads digits from Float64 points (#223)" begin
+    # Float16 rounds Sobol points near 1 up to 1, whose base-2 digit 2 the OwenScramble rejects.
+    @test any(isone, QuasiMonteCarlo.sample(2048, 2, SobolSample(), Float16))
+    sampler = SobolSample(R = OwenScramble(base = 2, rng = Xoshiro(9)))
+    points = QuasiMonteCarlo.sample(2048, 2, sampler, Float16)
+    @test points isa Matrix{Float16} && all(0 .< points .< 1)
+    @test all(matrix isa Matrix{Float16} && all(0 .< matrix .< 1) for matrix in DesignMatrix(2048, 2, sampler, 2, Float16))
 end
 
 @testset "SobolSample" begin
