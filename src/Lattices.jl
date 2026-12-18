@@ -56,36 +56,12 @@ Base.@kwdef @concrete struct LatticeRuleSample <: DeterministicSamplingAlgorithm
 end
 
 function sample(n::Integer, d::Integer, S::LatticeRuleSample, T = Float64)
-    lattice = _lattice_rule(d)
-    n <= length(lattice) || throw(ArgumentError("LatticeRuleSample holds at most $(length(lattice)) points in $d dimensions, but $n were requested"))
+    generator, max_points = _lattice_generator(d)
+    n <= max_points || throw(ArgumentError("LatticeRuleSample holds at most $max_points points in $d dimensions, but $n were requested"))
     cells = nextpow(2, n)
-    # `lattice[0:(n - 1)]` calls `getpoint` for each point inside one method compiled for the
-    # lattice type. The dimension is a type parameter, so a loop here would dispatch per point.
-    coordinates = reduce(hcat, lattice[0:(n - 1)])
-    return randomize(cell_center.(T, lattice_cell_index.(coordinates, cells), cells), S.R)
-end
-
-"""
-    lattice_cell_index(coordinate::Float64, cells::Integer) -> Int64
-
-Return the index of the cell of width `1 / cells` whose lower edge is `coordinate`.
-
-Point `k` of the lattice sequence is `frac(bitreverse(UInt32(k)) z / 2^32)`, so the first `cells` points are multiples of `1 / cells`.
-`LatticeRules.getpoint` computes it exactly in `Float64`, as each generating vector entry has at most 19 bits and `19 + 32 ≤ 53`.
-A coordinate off that grid throws an `ErrorException`, because the cell index would then be wrong.
-
-# Examples
-
-```jldoctest
-julia> using QuasiMonteCarlo
-
-julia> QuasiMonteCarlo.lattice_cell_index(0.75, 8)
-6
-```
-"""
-function lattice_cell_index(coordinate::Float64, cells::Integer)
-    # `cells` is a power of 2, so the product is exact.
-    scaled = coordinate * cells
-    isinteger(scaled) || error("LatticeRules.getpoint returned $coordinate, which is not a multiple of 1/$cells; the lattice point is not exact")
-    return Int64(scaled)
+    # Point k of LatticeRules.jl is `frac(bitreverse(UInt32(k)) z / 2^32)`: the 32-bit word `bitreverse(k) z`, which wraps mod 2^32.
+    # For k < cells, its low `32 - log2(cells)` bits are zero, so the shifted word is the exact cell index.
+    unused = 32 - trailing_zeros(cells)
+    words = bitreverse.(UInt32.(0:(n - 1)))' .* view(generator, 1:d)
+    return randomize(cell_center.(T, words .>> unused, cells), S.R)
 end
