@@ -94,6 +94,7 @@ Sampling methods `SamplingAlgorithm` are divided into two subtypes
     
       + `UniformSample` for uniformly distributed random numbers.
       + `LatinHypercubeSample` for a Latin Hypercube.
+      + `LatinSupercubeSample(groups...)` for Latin supercube sampling: each group of dimensions has its own sampler, and its points are paired with the other groups' points in random order.
       + Additionally, any `Distribution` can be used, and it will be sampled from.
     
     <!-- - `SectionSample(x0, sampler)` where `sampler` is any sampler above and `x0` is a vector of either `NaN` for a free dimension or some scalar for a constrained dimension. Not currently supported. -->
