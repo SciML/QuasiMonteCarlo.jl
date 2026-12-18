@@ -532,6 +532,32 @@ end
         @test isa(B, Matrix{typeof(B[1][1])}) == true
         @test size(B) == (d, n)
     end
+    # Invalid arguments fail with the messages that `sample` gives.
+    @test_throws AssertionError(QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, lb, ub, SobolSample(), num_mat)
+    @test_throws AssertionError(QuasiMonteCarlo.DIM_MISMATCH_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, lb, ub[1:2], SobolSample(), num_mat)
+    @test_throws AssertionError(QuasiMonteCarlo.UB_LB_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, ub, lb, SobolSample(), num_mat)
+    # A zero count fails before the bounds are read.
+    unreadable = Iterators.map(_ -> error("the bounds were read"), 1:2)
+    @test_throws AssertionError(QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, unreadable, unreadable, RandomSample(), 2)
+    # Scalar, tuple and single-pass bounds give the matrices of the equal vector bounds.
+    for (lower, upper) in (([-2.0], [2.0]), ([-2.0, 0.0], [2.0, 4.0]))
+        expected = QuasiMonteCarlo.generate_design_matrices(3, lower, upper, RandomSample(rng = Xoshiro(208)), 2)
+        @test all(size(matrix) == (length(lower), 3) for matrix in expected) && length(expected) == 2
+        @test QuasiMonteCarlo.generate_design_matrices(3, Iterators.Stateful(lower), Iterators.Stateful(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+        @test QuasiMonteCarlo.generate_design_matrices(3, lower, Iterators.Stateful(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+        @test QuasiMonteCarlo.generate_design_matrices(3, Tuple(lower), Tuple(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+    end
+    @test QuasiMonteCarlo.generate_design_matrices(3, -2.0, 2.0, RandomSample(rng = Xoshiro(208)), 2) == QuasiMonteCarlo.generate_design_matrices(3, [-2.0], [2.0], RandomSample(rng = Xoshiro(208)), 2)
+end
+
+@testset "RandomSample iterator follows the sampler's RNG" for ambient_seed in (1, 2)
+    Random.seed!(ambient_seed)
+    sampler = RandomSample(Xoshiro(295))
+    reference = RandomSample(Xoshiro(295))
+    iterator = DesignMatrix(8, 2, sampler, 4, Float32)
+    @test eltype(iterator) == Matrix{Float32}
+    @test [copy(X) for X in iterator] == [QuasiMonteCarlo.sample(8, 2, reference, Float32) for _ in 1:4]
+    @test rand(sampler.rng) == rand(reference.rng)
 end
 
 @testset "iterators" begin
@@ -541,9 +567,22 @@ end
     num_mat = 4
 
     f(x) = prod(x) * 2^length(x) # test function ∫f(x)dᵈx = 1
+    estimate(X) = mean(f(c) for c in eachcol(X))
+
+    reference = RandomSample(Xoshiro(295))
+    mc = DesignMatrix(n, d, RandomSample(Xoshiro(295)), num_mat)
+    @test [estimate(X) for X in mc] == [estimate(QuasiMonteCarlo.sample(n, d, reference)) for _ in 1:num_mat]
+
+    @testset "default RandomSample" begin
+        Random.seed!(295)
+        expected = [rand(Float64, d, n) for _ in 1:num_mat]
+        expected_next = rand()
+        Random.seed!(295)
+        @test [copy(X) for X in DesignMatrix(n, d, RandomSample(), num_mat)] == expected
+        @test rand() == expected_next
+    end
 
     algorithms = [
-        RandomSample(),
         Beta(0.2, 0.8),
         # LatticeRuleSample(R = Shift()), # TODO add support for LatticeRule
         SobolSample(R = OwenScramble(base = 2, pad = m)),
@@ -555,7 +594,7 @@ end
         iterator = DesignMatrix(n, d, algorithm, num_mat)
         X = QuasiMonteCarlo.next!(iterator)
         @test isa(X, Matrix{eltype(X)}) == true
-        μ = [mean(f(c) for c in eachcol(X)) for X in iterator] # Check that iterator do work!
+        μ = [estimate(X) for X in iterator] # Check that iterator do work!
         if !isa(algorithm, Beta) # The Beta distribution is not Uniform hence we do not expect the μ to be close to 1. We could compute the expected results but it would involve a β function dependency.
             @test μ ≈ ones(num_mat) atol = 5.0e-2 # the results for different randomization should all be close to 1. Arbitrarily we allow 5% error.
         end
