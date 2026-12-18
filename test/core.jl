@@ -284,8 +284,10 @@ end
     # Every coordinate of the one Faure point is the same offset, strictly inside the unit interval.
     one_point = only(eachcol(QuasiMonteCarlo.sample(1, 3, FaureSample())))
     @test length(one_point) == 3 && allequal(one_point) && 0 < first(one_point) < 1
-    # Float `ceil(log(5, 125))` is 4. The first Faure point is its offset, which one more digit divides by the base.
-    @test QuasiMonteCarlo.sample(125, 5, FaureSample())[:, 1] ≈ QuasiMonteCarlo.sample(25, 5, FaureSample())[:, 1] ./ 5
+    # Float `ceil(log(5, 125))` is 4, one digit too many. Each of the 125 cells holds one point at its center.
+    points = QuasiMonteCarlo.sample(125, 5, FaureSample())
+    @test points[:, 1] ≈ fill(1 / 250, 5)
+    @test all(sort(row) ≈ ((0:124) .+ 0.5) ./ 125 for row in eachrow(points))
     @test_throws ArgumentError QuasiMonteCarlo.sample(4, 2, VanDerCorputSample(base = 2))
     @test_throws ArgumentError QuasiMonteCarlo.sample(4, [0.0, 1.0], [1.0, 0.5], HaltonSample())
     @test_throws DimensionMismatch QuasiMonteCarlo.sample(4, [0.0], [1.0, 1.0], HaltonSample())
