@@ -41,6 +41,14 @@ they are much less efficient than the Sobol sequence at integrating functions wi
 effective dimension (functions where the first few inputs dominate the evaluation).
 
 The Faure sequence in dimension `s` forms a `(0, s)`-sequence with base `b = nextprime(s)`.
+Its first `n` points lie in cells of width `1 / N`, with `N = nextpow(b, n)`. Each coordinate
+is the center of its cell. With `R = NoRand()`, the default floating-point samples are
+strictly inside `(0, 1)`. Randomization is applied to the centered points.
+
+The output type `T` converts each center as `QuasiMonteCarlo.cell_center` does. Float types
+and complex float types work. An integer type, or a rational type whose integer type cannot
+hold a reduced center denominator (at most `2N`), throws an `ArgumentError`, because it
+cannot hold the centers.
 
 A Faure sequence must have a supported length of `k * base^s` with an integer
 `k` satisfying `1 ≤ k < base`.
@@ -68,6 +76,7 @@ end
         n::Integer, dimension::Integer, S::FaureSample, T = Float64;
         skipchecks = false
     )
+    _check_sequence(n)
     check_scramble(S, dimension, S.R)
     base = nextprime(dimension)
     n_digits = _index_digits(n, base)
@@ -86,12 +95,13 @@ end
     return randomize(_faure_samples(n, n_digits, dimension, T), S.R)
 end
 
-@fastmath @views function _faure_samples(
+@views function _faure_samples(
         n_samples::I, n_digits::I, dimension::I,
         ::Type{F} = Float64
     ) where {I <: Integer, F}
     base = nextprime(dimension)
-    inv_base = inv(base)
+    # A point lies in one of `nextpow(base, n)` cells. One point has index 0 in the single cell [0, 1).
+    cells = nextpow(base, n_samples)
 
     # Upper triangular Pascal matrix
     pascal = pascal_mat(n_digits, base)
@@ -114,7 +124,12 @@ end
             if dim_idx ≠ 1
                 dgs .= (permutation * dgs) .% base
             end
-            vdc[sample_idx] = (evalpoly(inv_base, dgs) + inv(2base^n_digits)) * inv_base
+            # `dgs[1]` is the leading digit of the point, so the digits read as its exact cell index.
+            index = zero(I)
+            for digit in dgs
+                index = index * base + digit
+            end
+            vdc[sample_idx] = cell_center(F, index, cells)
         end
     end
     return faure
