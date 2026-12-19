@@ -140,6 +140,7 @@ The currently available randomization methods are:
       + `DigitalShift`
       + `MatousekScramble` a.k.a. Linear Matrix Scramble.
       + `OwenScramble` a.k.a. Nested Uniform Scramble is the most understood theoretically. It scrambles any number of points.
+      + `LaineKarrasScramble` is a fast hashed Owen-type scramble for base 2.
 
   - `Shift(rng)` a.k.a. Cranley Patterson Rotation.
 
