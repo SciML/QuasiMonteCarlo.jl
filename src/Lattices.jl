@@ -17,6 +17,7 @@ Base.@kwdef @concrete struct GridSample <: DeterministicSamplingAlgorithm
 end
 
 function sample(n::Integer, d::Integer, S::GridSample, T = Float64)
+    _check_sequence(n)
     samples = rand.(range.(zeros(T, d), ones(T, d); length = n + 1), Ref(n))
     return randomize(mapreduce(permutedims, vcat, samples), S.R)
 end
@@ -47,6 +48,7 @@ Base.@kwdef @concrete struct LatticeRuleSample <: DeterministicSamplingAlgorithm
 end
 
 function sample(n::Integer, d::Integer, S::LatticeRuleSample, T = Float64)
+    _check_sequence(n)
     lat = _lattice_rule(d)
     result = reduce(hcat, lat[0:(n - 1)])
     return randomize(T == Float64 ? result : T.(result), S.R)
