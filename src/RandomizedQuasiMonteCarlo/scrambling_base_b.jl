@@ -368,7 +368,9 @@ digit vector. The matrix and shift are drawn from `rng` in dimension order, what
 number of points, so a longer sample keeps the points of a shorter one and the first `k`
 dimensions of a `d`-dimensional sample are the `k`-dimensional sample's. In base 2 the
 scrambled points of a digital net are a digital net (with generating matrices `M C`)
-shifted by `c`. `pad` is the number of digits used for each point.
+shifted by `c`. `pad` is the number of digits used for each point. A [`DigitalNetSample`](@ref)
+applies the scramble to its generating matrices, which costs `O(pad²)` per column rather than
+per point (`scramble_generators`).
 
 References: Matoušek, J. (1998). On thel2-discrepancy for anchored boxes. Journal of Complexity, 14(4), 527-556.
 """
@@ -559,6 +561,7 @@ for each of the `pad` digits `k`. `U` is the same for every point `points` but i
 every dimension, and drawn from `rng` in dimension order, so a point's scramble depends on
 the point and the first draws of `rng` alone: it does not depend on the number of points
 and the first `k` dimensions of a `d`-dimensional sample are the `k`-dimensional sample's.
+On the generating matrices of a [`DigitalNetSample`](@ref) it is applied to the matrices.
 """
 Base.@kwdef struct DigitalShift{I <: Integer} <: ScrambleMethod
     base::I
