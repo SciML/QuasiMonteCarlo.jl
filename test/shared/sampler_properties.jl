@@ -45,12 +45,11 @@ end
 # Supposition names each example file after the generated types. A `Union` of every
 # sampler type exceeds the 255-byte file-name limit, so the element type stays abstract.
 const ANY_SIZE_SAMPLERS = QuasiMonteCarlo.SamplingAlgorithm[
-    GridSample(), SobolSample(), LatticeRuleSample(), HaltonSample(), GoldenSample(),
+    SobolSample(), LatticeRuleSample(), HaltonSample(), GoldenSample(),
     KroneckerSample(), RandomSample(), LatinHypercubeSample(), RandomizedHaltonSample(),
 ]
-# GridSample draws from the n + 1 grid points of [0, 1], 0 and 1 included, so it stays in the closed box.
-const OPEN_BOX_SAMPLERS = filter(s -> s isa QuasiMonteCarlo.DeterministicSamplingAlgorithm && !(s isa GridSample), ANY_SIZE_SAMPLERS)
-const ALL_SAMPLERS = QuasiMonteCarlo.SamplingAlgorithm[ANY_SIZE_SAMPLERS..., FaureSample()]
+const OPEN_BOX_SAMPLERS = filter(s -> s isa QuasiMonteCarlo.DeterministicSamplingAlgorithm, ANY_SIZE_SAMPLERS)
+const ALL_SAMPLERS = QuasiMonteCarlo.SamplingAlgorithm[ANY_SIZE_SAMPLERS..., FaureSample(), GridSample()]
 
 inside_open_box(points) = all(x -> 0 < x < 1, points)
 # Uniform draws from 1:2000 rarely give the smallest sizes, where edge cases live.
@@ -85,6 +84,14 @@ end
         base = nextprime(d)
         n = min(copies, base - 1) * base^power
         points = QuasiMonteCarlo.sample(n, d, FaureSample())
+        return size(points) == (d, n) && inside_open_box(points)
+    end
+    # GridSample accepts `n = m^d` points and places every point at a cell center inside `(0, 1)`.
+    @property max_examples = 300 function grid_inside(
+            d = Data.Integers(1, 5), cells = Data.Integers(1, 4)
+        )
+        n = cells^d
+        points = QuasiMonteCarlo.sample(n, d, GridSample())
         return size(points) == (d, n) && inside_open_box(points)
     end
 end

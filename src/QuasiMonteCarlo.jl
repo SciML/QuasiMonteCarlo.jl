@@ -226,9 +226,10 @@ maps every coordinate from `[0, 1]` to its corresponding closed interval
 # Throws
 
 - `DomainError`: If `n` is not positive.
-- `ArgumentError`: If a lower bound exceeds its corresponding upper bound, or if
-  `T` cannot hold the cell centers of [`FaureSample`](@ref) or
-  [`LatticeRuleSample`](@ref), such as an integer type.
+- `ArgumentError`: If a lower bound exceeds its corresponding upper bound, if
+  `T` cannot hold the cell centers of [`GridSample`](@ref), [`FaureSample`](@ref),
+  or [`LatticeRuleSample`](@ref), such as an integer type, or if `n` is not `m^d`
+  for [`GridSample`](@ref).
 - `DimensionMismatch`: If the bounds have different lengths.
 
 !!! compat "QuasiMonteCarlo 0.6"
