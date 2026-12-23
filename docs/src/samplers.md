@@ -48,5 +48,6 @@ KroneckerSample
 ```@docs
 RandomSample
 LatinHypercubeSample
+LatinSupercubeSample
 RandomizedHaltonSample
 ```
