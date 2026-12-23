@@ -122,6 +122,7 @@ Base.@kwdef @concrete struct LatticeRuleSample <: DeterministicSamplingAlgorithm
 end
 
 function sample(n::Integer, d::Integer, S::LatticeRuleSample, T = Float64)
+    _check_sequence(n)
     generator, max_points = _lattice_generator(d)
     n <= max_points || throw(ArgumentError("LatticeRuleSample holds at most $max_points points in $d dimensions, but $n were requested"))
     # `nextpow` wraps in a narrow type: 65 points need 128 cells, which Int8 cannot hold. `n ≤ 2^32` fits Int64.
