@@ -103,6 +103,27 @@ is needed for an existing point set.
 """
 abstract type RandomizationMethod end
 
+"""
+    pointwise_randomization(R::RandomizationMethod) -> Bool
+
+Return `true` if `randomize(points, R)` maps each column of `points` independently of the other columns.
+The draws from the random-number generator of `R` must not depend on the number of columns.
+With the same generator state, a column then has the same randomized value in any matrix that holds it.
+
+A Sobol index range accepts only such a randomization (see [`SobolSample`](@ref)).
+A randomization gives `false` until it adds a method.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.pointwise_randomization(OwenScramble(base = 2))
+true
+```
+"""
+pointwise_randomization(::RandomizationMethod) = false
+
 const UB_LB_MESSAGE = "Lower bound exceeds upper bound (lb > ub)"
 const ZERO_SAMPLES_MESSAGE = "Number of samples must be greater than zero"
 const DIM_MISMATCH_MESSAGE = "Dimensionality of lb and ub must match"
@@ -317,6 +338,8 @@ true
 ```
 """
 struct NoRand <: RandomizationMethod end
+
+pointwise_randomization(::NoRand) = true
 
 """
     randomize(x, R::RandomizationMethod)
