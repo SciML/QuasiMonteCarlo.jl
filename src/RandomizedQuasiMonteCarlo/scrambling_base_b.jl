@@ -51,11 +51,15 @@ function randomize!(
     ) where {T <: Real}
     @assert size(points) == size(random_points)
     b = R.base
-    unrandomized_bits = unif2bits(points, b, pad = R.pad)
-    random_bits = similar(unrandomized_bits)
-    randomize_bits!(random_bits, unrandomized_bits, R)
-    for i in CartesianIndices(random_points)
-        random_points[i] = bits2unif(T, @view(random_bits[:, i]), b)
+    if R isa OwenScramble && T <: Union{Float16, Float32, Float64} && b == 2 && R.pad >= 0
+        owen_scramble_base2!(random_points, points, R)
+    else
+        unrandomized_bits = unif2bits(points, b, pad = R.pad)
+        random_bits = similar(unrandomized_bits)
+        randomize_bits!(random_bits, unrandomized_bits, R)
+        for i in CartesianIndices(random_points)
+            random_points[i] = bits2unif(T, @view(random_bits[:, i]), b)
+        end
     end
     return
 end
@@ -346,6 +350,37 @@ function randomize_bits!(
         end
     end
     return random_bits
+end
+
+# `randomize!` for `OwenScramble` in base 2 on the binary digits of each point, without digit arrays.
+# The result equals that of the digit-array path: the same seed is drawn, the digits are flipped by the
+# same node hashes, and the point is rounded into its cell as in `bits2unif`. `bits2unif` reads only the
+# first `precision(T)` digits, and digit `k` is scrambled by its first `k - 1` digits, so later digits are skipped.
+function owen_scramble_base2!(
+        random_points::AbstractMatrix{T},
+        points::AbstractMatrix{T}, R::OwenScramble
+    ) where {T <: Union{Float16, Float32, Float64}}
+    ndigits = Int(min(R.pad, precision(T)))
+    cells = UInt64(1) << ndigits
+    seed = rand(R.rng, UInt64)
+    for (dimension, s) in enumerate(axes(points, 2))
+        root = root_node(seed, dimension)
+        for i in axes(points, 1)
+            x = points[i, s]
+            0 <= x < 1 || throw(DomainError(x, "a point must lie in [0, 1)"))
+            # Exact, as `x < 1` has at most 53 binary digits and `ndigits ≤ 53`.
+            digits = trunc(UInt64, ldexp(Float64(x), ndigits))
+            index = zero(UInt64)
+            node = root
+            for k in 1:ndigits
+                digit = (digits >> (ndigits - k)) & one(UInt64)
+                index = (index << 1) | (digit ⊻ node_shift(node, 2))
+                node = child_node(node, digit)
+            end
+            random_points[i, s] = round_into_cell(T, index, cells)
+        end
+    end
+    return
 end
 
 """

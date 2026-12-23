@@ -153,3 +153,42 @@ end
     @test size(first_matrix) == (3, 1000)
     @test first_matrix != second_matrix
 end
+
+"""
+    digit_array_owen(points::AbstractMatrix{T}, pad::Integer, seed::Integer) where {T <: AbstractFloat} -> Matrix{T}
+
+Scramble the rows of `points` with `OwenScramble(base = 2)` through digit arrays, the path `randomize!` takes for other bases.
+"""
+function digit_array_owen(points::AbstractMatrix{T}, pad::Integer, seed::Integer) where {T <: AbstractFloat}
+    digits = QuasiMonteCarlo.unif2bits(points, 2; pad)
+    random_digits = similar(digits)
+    QuasiMonteCarlo.randomize_bits!(random_digits, digits, OwenScramble(base = 2, pad = pad, rng = Xoshiro(seed)))
+    return [QuasiMonteCarlo.bits2unif(T, @view(random_digits[:, i]), 2) for i in CartesianIndices(points)]
+end
+
+@testset "OwenScramble: base-2 floats scramble as the digit arrays do" begin
+    for T in (Float16, Float32, Float64), n in (1, 3, 256, 1000), d in (1, 3)
+        sobol = permutedims(QuasiMonteCarlo.sample(n, d, SobolSample(), T))
+        edges = T[0, nextfloat(zero(T)), prevfloat(one(T))]
+        for points in (sobol, rand(Xoshiro(n), T, n, d), repeat(edges, 1, d)), pad in (0, 1, 5, 11, 24, 32, 53, 64, 70), seed in 1:3
+            scrambled = similar(points)
+            QuasiMonteCarlo.randomize!(scrambled, points, OwenScramble(base = 2, pad = pad, rng = Xoshiro(seed)))
+            @test scrambled == digit_array_owen(points, pad, seed)
+            @test all(0 .< scrambled .< 1)
+        end
+    end
+
+    scramble = OwenScramble(base = 2, rng = Xoshiro(1))
+    for x in (1.0, -0.25, NaN, Float16(1))
+        @test_throws DomainError randomize(fill(x, 1, 2), scramble)
+    end
+
+    # Only the seed draw, from the abstractly typed `rng` field, allocates: not one digit array per point.
+    allocations = map((16, 4096)) do n
+        points = permutedims(QuasiMonteCarlo.sample(n, 4, SobolSample()))
+        scrambled = similar(points)
+        QuasiMonteCarlo.randomize!(scrambled, points, scramble)
+        @allocated QuasiMonteCarlo.randomize!(scrambled, points, scramble)
+    end
+    @test allocations[1] == allocations[2]
+end

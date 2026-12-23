@@ -226,13 +226,15 @@ maps every coordinate from `[0, 1]` to its corresponding closed interval
 # Throws
 
 - `DomainError`: If `n` is not positive.
-- `ArgumentError`: If a lower bound exceeds its corresponding upper bound.
+- `ArgumentError`: If a lower bound exceeds its corresponding upper bound, or if
+  `T` cannot hold the cell centers of [`FaureSample`](@ref) or
+  [`LatticeRuleSample`](@ref), such as an integer type.
 - `DimensionMismatch`: If the bounds have different lengths.
 
 !!! compat "QuasiMonteCarlo 0.6"
     These exception types need QuasiMonteCarlo 0.6. Earlier versions throw
-    `AssertionError` for each check. Before 0.6, some samplers, such as
-    `SobolSample` with `n = 0`, return an empty matrix.
+    `AssertionError` for a bad count or bad bounds. Before 0.6, some samplers,
+    such as `SobolSample` with `n = 0`, return an empty matrix.
 
 # Examples
 
