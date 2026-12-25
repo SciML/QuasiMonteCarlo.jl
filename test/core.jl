@@ -333,6 +333,22 @@ end
     end
 end
 
+@testset "Sobol' points in a narrow float type stay below 1" begin
+    # Sobol' points within 2^-12 of 1 round up to 1 in Float16, and within 2^-25 of 1 in Float32.
+    for (T, n) in ((Float16, 2048), (Float32, 2^25))
+        points = QuasiMonteCarlo.sample(n, 2, SobolSample(), T)
+        @test eltype(points) == T
+        @test all(<(1), points)
+        @test all(>=(0), points)
+        # Only points that round to 1 change: they become the largest value below 1.
+        @test points == min.(T.(QuasiMonteCarlo.sample(n, 2, SobolSample())), prevfloat(one(T)))
+    end
+    for pad in (1, 5, 10)
+        points = QuasiMonteCarlo.sample(2048, 2, SobolSample(R = OwenScramble(base = 2, pad = pad, rng = Xoshiro(9))), Float16)
+        @test all(x -> 0 <= x < 1, points)
+    end
+end
+
 @testset "radical-inverse samplers count index digits exactly" begin
     # One point has one index digit, so it is the center of the unit interval.
     @test QuasiMonteCarlo.sample(1, 1, VanDerCorputSample(base = 3)) == [0.5]
