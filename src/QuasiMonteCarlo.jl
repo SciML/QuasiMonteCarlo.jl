@@ -280,13 +280,6 @@ function sample(
     return (ub .- lb) .* out .+ lb
 end
 
-# See https://discourse.julialang.org/t/is-there-a-dedicated-function-computing-m-int-log-b-b-m/89776/10
-function logi(b::Integer, n::Integer)
-    m = round(Int, log(b, n))
-    b^m == n || throw(ArgumentError("$n is not a power of $b"))
-    return m
-end
-
 include("net_utilities.jl")
 include("VanDerCorput.jl")
 include("Faure.jl")
