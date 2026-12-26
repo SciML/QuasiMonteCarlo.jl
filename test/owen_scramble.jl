@@ -1,5 +1,4 @@
 using QuasiMonteCarlo, Random, Statistics, Test
-using Primes: prevprime
 
 """
     shared_digits(x::AbstractVector{<:Integer}, y::AbstractVector{<:Integer}) -> Int
@@ -52,7 +51,8 @@ end
     top_digits = fill(Int8(126), 4, 50)
     @test all(0 .<= scramble_digits(top_digits, Int8(127), 1) .< 127)
     # Digits whose scaled values straddle `scaled + root shift == base` must keep distinct images.
-    huge_base = prevprime(typemax(UInt64))
+    # The largest prime below 2^64.
+    huge_base = 0xffffffffffffffc5
     root = QuasiMonteCarlo.root_node(rand(Xoshiro(1), UInt64), 1)
     root_shift = QuasiMonteCarlo.node_shift(root, huge_base)
     inverse = invmod(big(QuasiMonteCarlo.node_multiplier(root, QuasiMonteCarlo.DigitBase(huge_base))), huge_base)
