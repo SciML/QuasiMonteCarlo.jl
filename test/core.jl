@@ -504,7 +504,8 @@ end
     # 37 points are the `LatticeRules.getpoint` points moved up by half a cell of width 1 / 64, the next power of 2.
     # Dimension 3 reads the 250-dimension table, and dimensions 251 and 3600 read the 3600-dimension table.
     for d in (3, 251, 3600)
-        lattice = QuasiMonteCarlo._lattice_rule(d)
+        generator, max_points = QuasiMonteCarlo._lattice_generator(d)
+        lattice = QuasiMonteCarlo.LatticeRules.LatticeRule32(generator, d, max_points)
         public_points = reduce(hcat, QuasiMonteCarlo.LatticeRules.getpoint.(Ref(lattice), 0:36))
         @test QuasiMonteCarlo.sample(37, d, LatticeRuleSample()) == public_points .+ 1 / 128
     end
