@@ -245,8 +245,9 @@ node_shift(node::UInt64, base::Integer) = (widemul(node, UInt64(base)) >> 64) % 
 """
     DigitBase(base::Integer)
 
-Base of a digit scramble, with its primality computed once for all digits.
+Base of a digit scramble. `prime` is true when the base is known to be prime.
 A prime base makes every multiplier in `1:(base - 1)` a bijection, so `node_multiplier` needs no factor check.
+Bases above `typemax(Int64)` conservatively retain the factor check.
 
 # Examples
 
@@ -260,7 +261,7 @@ struct DigitBase
     prime::Bool
     function DigitBase(base::Integer)
         radix = UInt64(base)
-        return new(radix, isprime(radix))
+        return new(radix, radix <= typemax(Int64) && isprime(radix))
     end
 end
 
