@@ -48,16 +48,12 @@ end
 
 """
     _vdc(λ::Integer, n_digits::Integer, base::Integer, F=Float64)
-    _vdc(n::Integer, base::Integer, F=Float64)
 
 Generate a Van der Corput sequence of length `n=λ*base^n_digits` in the given base, where
 `λ` is the number of samples per subinterval, and `base^n_digits` is the number of subintervals.
 
 Note that `λ` must be smaller than `base` for the sequence to be well-stratified.
 """
-function _vdc(n::I, base::I, F = Float64) where {I <: Integer}
-    return _vdc(one(n), I(log(base, n)), base, F; n)
-end
 @fastmath @views function _vdc(
         λ::I, n_digits::I, base::I, F = Float64;
         n = λ * base^n_digits
