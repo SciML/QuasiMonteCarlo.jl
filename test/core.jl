@@ -105,31 +105,6 @@ for (sampler, d) in Iterators.product([Cauchy(), Normal(0, 4)], 1:3)
     @test size(s) == (d, n)
 end
 
-@testset "1D" begin
-    # @testset "SectionSample" begin
-    #     constrained_val = 1.0
-    #     point_constructor = SectionSample([NaN64], RandomSample())
-    #     s = QuasiMonteCarlo.sample(n, lb, ub, point_constructor)
-    #     @test s isa Vector{Float64}
-    #     @test length(s) == n
-    #     @test all(x -> lb ≤ x ≤ ub, s)
-    #     @test !all(==(constrained_val), s)
-    #     @test QuasiMonteCarlo.free_dimensions(point_constructor) == [1]
-    #     @test QuasiMonteCarlo.fixed_dimensions(point_constructor) == Int[]
-
-    #     point_constructor = SectionSample([constrained_val], RandomSample())
-    #     s = QuasiMonteCarlo.sample(n, lb, ub, point_constructor)
-    #     @test s isa Vector{Float64} && length(s) == n && all(x -> lb ≤ x ≤ ub, s)
-    #     @test all(==(constrained_val), s)
-    #     @test QuasiMonteCarlo.free_dimensions(point_constructor) == Int[]
-    #     @test QuasiMonteCarlo.fixed_dimensions(point_constructor) == [1]
-
-    #     #n = 0
-    #     @test_throws QuasiMonteCarlo.ZeroSamplesError QuasiMonteCarlo.sample(0, lb, ub,
-    #                                                                          point_constructor)
-    # end
-end
-
 #ND
 @testset "GridSample" begin
     # A full grid holds each cell center once, with the first axis changing fastest.
@@ -622,45 +597,6 @@ end
     differences = eachcol(mod.(diff(s; dims = 2), 1))
     @test all(x -> x ≈ first(differences), differences)
 end
-
-# @testset "Section Sample" begin
-#     lb = [0.0, 0.0]
-#     ub = [1.0, 1.0]
-#     n = 5
-#     d = 2
-#     constrained_val = 1.0
-#     point_constructor = SectionSample([NaN64, constrained_val], RandomSample())
-#     s = QuasiMonteCarlo.sample(n, lb, ub, point_constructor)
-#     @test all(s[2, :] .== constrained_val)
-#     @test isa(s, Matrix{Float64})
-#     @test size(s) == (d, n)
-#     @test all(lb[1] .≤ s[1, :] .≤ ub[1])
-#     @test QuasiMonteCarlo.fixed_dimensions(point_constructor) == [2]
-#     @test QuasiMonteCarlo.free_dimensions(point_constructor) == [1]
-
-#     constrained_val = 2.0
-#     d = 3
-#     point_constructor = SectionSample([NaN64, constrained_val, NaN64], SobolSample())
-#     @test QuasiMonteCarlo.free_dimensions(point_constructor) == [1, 3]
-#     @test QuasiMonteCarlo.fixed_dimensions(point_constructor) == [2]
-#     lb = [-1.0, constrained_val, -1.0]
-#     ub = [6.0, constrained_val, 6.0]
-#     s = QuasiMonteCarlo.sample(n, lb, ub, point_constructor)
-
-#     @test all(lb[1] .≤ s[1, :] .≤ ub[1])
-#     @test all(lb[3] .≤ s[3, :] .≤ ub[3])
-#     @test all(s[2, :] .== constrained_val)
-#     @test isa(s, Matrix{Float64})
-#     @test size(s) == (d, n)
-
-#     #n = 0
-#     @test_throws QuasiMonteCarlo.ZeroSamplesError QuasiMonteCarlo.sample(0, lb, ub,
-#                                                                          SectionSample([
-#                                                                                            NaN64,
-#                                                                                            constrained_val,
-#                                                                                        ],
-#                                                                                        RandomSample()))
-# end
 
 @testset "generate_design_matrices" begin
     d = 4
