@@ -476,6 +476,40 @@ end
     end
 end
 
+@testset "Randomized Halton seeded digits" begin
+    function reference(n, d, T, rng)
+        points = Matrix{T}(undef, d, n)
+        for (i, base) in enumerate((2, 3, 5, 7)[1:d])
+            digit_rules = Tuple{Float64, Vector{Int}}[]
+            weight = 1 / base
+            while 1 - weight < 1
+                push!(digit_rules, (weight, shuffle(rng, 1:base)))
+                weight /= base
+            end
+            for j in 1:n
+                radix_digits = digits(j; base, pad = length(digit_rules))
+                point = 0.0
+                for (digit, (weight, permutation)) in zip(radix_digits, digit_rules)
+                    point += (permutation[digit + 1] - 1) * weight
+                end
+                points[i, j] = point
+            end
+        end
+        return points
+    end
+
+    for rng in (Xoshiro(531), MersenneTwister(531))
+        reference_rng = copy(rng)
+        sampler = RandomizedHaltonSample(; rng)
+        for (n, d, T) in ((16, 4, Float64), (16, 4, Float32), (1, 4, Float32), (1, 0, Float32))
+            points = QuasiMonteCarlo.sample(n, d, sampler, T)
+            @test points isa Matrix{T}
+            @test isequal(points, reference(n, d, T, reference_rng))
+            @test rng == reference_rng
+        end
+    end
+end
+
 @testset "LatticeRuleSample" begin
     #LatticeRuleSample()
     s = QuasiMonteCarlo.sample(n, lb, ub, LatticeRuleSample())
