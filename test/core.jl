@@ -476,6 +476,14 @@ end
     end
 end
 
+@testset "Float32 Halton rounding" begin
+    n = 4096
+    points = QuasiMonteCarlo.sample(n, zeros(Float32, 4), ones(Float32, 4), HaltonSample())
+    # In base 7, index 7^3 has radical inverse (1/7)^4 before adding the offset.
+    r = 1.0f0 / 7
+    @test points[4, 7^3 + 1] === ((r * r) * r) * r + 1.0f0 / (2n)
+end
+
 @testset "LatticeRuleSample" begin
     #LatticeRuleSample()
     s = QuasiMonteCarlo.sample(n, lb, ub, LatticeRuleSample())
