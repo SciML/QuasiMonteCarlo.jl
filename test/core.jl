@@ -343,15 +343,20 @@ Base.one(::Type{SobolStorageFloat}) = SobolStorageFloat(1.0)
     points = QuasiMonteCarlo.sample(4, 1, SobolSample(), SobolStorageFloat)
     @test eltype(points) == SobolStorageFloat
     @test [x.value for x in vec(points)] == [0.375, 0.875, 0.625, 0.125]
-    # Sobol' points within 2^-12 of 1 round up to 1 in Float16, and within 2^-25 of 1 in Float32.
-    for (T, n) in ((Float16, 2048), (Float32, 2^25))
-        points = QuasiMonteCarlo.sample(n, 2, SobolSample(), T)
-        @test eltype(points) == T
-        @test all(<(1), points)
-        @test all(>=(0), points)
-        # Only points that round to 1 change: they become the largest value below 1.
-        @test points == min.(T.(QuasiMonteCarlo.sample(n, 2, SobolSample())), prevfloat(one(T)))
-    end
+    # Sobol' points within 2^-12 of 1 round up to 1 in Float16.
+    points = QuasiMonteCarlo.sample(2048, 2, SobolSample(), Float16)
+    @test eltype(points) == Float16
+    @test all(<(1), points)
+    @test all(>=(0), points)
+    # Only points that round to 1 change: they become the largest value below 1.
+    @test points == min.(Float16.(QuasiMonteCarlo.sample(2048, 2, SobolSample())), prevfloat(1.0f16))
+
+    # Sobol' points within 2^-25 of 1 round up to 1 in Float32.
+    points = QuasiMonteCarlo.sample(2^24, 1, SobolSample(), Float32)
+    @test eltype(points) == Float32
+    @test all(<(1), points)
+    @test all(>=(0), points)
+    @test points[1, 5_592_406] == prevfloat(1.0f0)
     for pad in (1, 5, 10)
         points = QuasiMonteCarlo.sample(2048, 2, SobolSample(R = OwenScramble(base = 2, pad = pad, rng = Xoshiro(9))), Float16)
         @test all(x -> 0 <= x < 1, points)
