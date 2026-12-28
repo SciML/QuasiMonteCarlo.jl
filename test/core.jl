@@ -333,7 +333,16 @@ end
     end
 end
 
+struct SobolStorageFloat <: AbstractFloat
+    value::Float64
+end
+Base.convert(::Type{SobolStorageFloat}, x::Float64) = SobolStorageFloat(x)
+Base.one(::Type{SobolStorageFloat}) = SobolStorageFloat(1.0)
+
 @testset "Sobol' points in a narrow float type stay below 1" begin
+    points = QuasiMonteCarlo.sample(4, 1, SobolSample(), SobolStorageFloat)
+    @test eltype(points) == SobolStorageFloat
+    @test [x.value for x in vec(points)] == [0.375, 0.875, 0.625, 0.125]
     # Sobol' points within 2^-12 of 1 round up to 1 in Float16, and within 2^-25 of 1 in Float32.
     for (T, n) in ((Float16, 2048), (Float32, 2^25))
         points = QuasiMonteCarlo.sample(n, 2, SobolSample(), T)
