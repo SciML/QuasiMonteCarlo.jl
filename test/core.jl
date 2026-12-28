@@ -349,7 +349,7 @@ Base.one(::Type{SobolStorageFloat}) = SobolStorageFloat(1.0)
     @test all(<(1), points)
     @test all(>=(0), points)
     # Only points that round to 1 change: they become the largest value below 1.
-    @test points == min.(Float16.(QuasiMonteCarlo.sample(2048, 2, SobolSample())), prevfloat(1.0f16))
+    @test points == min.(Float16.(QuasiMonteCarlo.sample(2048, 2, SobolSample())), prevfloat(one(Float16)))
 
     # Sobol' points within 2^-25 of 1 round up to 1 in Float32.
     points = QuasiMonteCarlo.sample(2^24, 1, SobolSample(), Float32)
