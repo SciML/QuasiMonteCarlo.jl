@@ -54,10 +54,10 @@ Generate a Van der Corput sequence of length `n=λ*base^n_digits` in the given b
 
 Note that `λ` must be smaller than `base` for the sequence to be well-stratified.
 """
-@fastmath @views function _vdc(
-        λ::I, n_digits::I, base::I, F = Float64;
+@views function _vdc(
+        λ::I, n_digits::I, base::I, ::Type{F} = Float64;
         n = λ * base^n_digits
-    ) where {I <: Integer}
+    ) where {I <: Integer, F}
     sequence = zeros(F, n)
     inv_base = convert(F, inv(base))
     dgs = fill(base - 1, n_digits)
