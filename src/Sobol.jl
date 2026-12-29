@@ -39,5 +39,11 @@ function _sample!(seq::AbstractMatrix, s::Sobol.SobolSeq, R::RandomizationMethod
     for x in eachcol(seq)
         Sobol.next!(s, x)
     end
+    # Points just below 1 round up to 1 in a type narrower than the 32 bits of Sobol.jl's points.
+    T = eltype(seq)
+    if T === Float16 || T === Float32
+        below_one = prevfloat(one(T))
+        map!(y -> min(y, below_one), seq, seq)
+    end
     return randomize(seq, R)
 end

@@ -333,6 +333,36 @@ end
     end
 end
 
+struct SobolStorageFloat <: AbstractFloat
+    value::Float64
+end
+Base.convert(::Type{SobolStorageFloat}, x::Float64) = SobolStorageFloat(x)
+Base.one(::Type{SobolStorageFloat}) = SobolStorageFloat(1.0)
+
+@testset "Sobol' points in a narrow float type stay below 1" begin
+    points = QuasiMonteCarlo.sample(4, 1, SobolSample(), SobolStorageFloat)
+    @test eltype(points) == SobolStorageFloat
+    @test [x.value for x in vec(points)] == [0.375, 0.875, 0.625, 0.125]
+    # Sobol' points within 2^-12 of 1 round up to 1 in Float16.
+    points = QuasiMonteCarlo.sample(2048, 2, SobolSample(), Float16)
+    @test eltype(points) == Float16
+    @test all(<(1), points)
+    @test all(>=(0), points)
+    # Only points that round to 1 change: they become the largest value below 1.
+    @test points == min.(Float16.(QuasiMonteCarlo.sample(2048, 2, SobolSample())), prevfloat(one(Float16)))
+
+    # Sobol' points within 2^-25 of 1 round up to 1 in Float32.
+    points = QuasiMonteCarlo.sample(2^24, 1, SobolSample(), Float32)
+    @test eltype(points) == Float32
+    @test all(<(1), points)
+    @test all(>=(0), points)
+    @test points[1, 5_592_406] == prevfloat(1.0f0)
+    for pad in (1, 5, 10)
+        points = QuasiMonteCarlo.sample(2048, 2, SobolSample(R = OwenScramble(base = 2, pad = pad, rng = Xoshiro(9))), Float16)
+        @test all(x -> 0 <= x < 1, points)
+    end
+end
+
 @testset "radical-inverse samplers count index digits exactly" begin
     # One point has one index digit, so it is the center of the unit interval.
     @test QuasiMonteCarlo.sample(1, 1, VanDerCorputSample(base = 3)) == [0.5]
