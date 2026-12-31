@@ -333,6 +333,36 @@ end
     end
 end
 
+struct SobolStorageFloat <: AbstractFloat
+    value::Float64
+end
+Base.convert(::Type{SobolStorageFloat}, x::Float64) = SobolStorageFloat(x)
+Base.one(::Type{SobolStorageFloat}) = SobolStorageFloat(1.0)
+
+@testset "Sobol' points in a narrow float type stay below 1" begin
+    points = QuasiMonteCarlo.sample(4, 1, SobolSample(), SobolStorageFloat)
+    @test eltype(points) == SobolStorageFloat
+    @test [x.value for x in vec(points)] == [0.375, 0.875, 0.625, 0.125]
+    # Sobol' points within 2^-12 of 1 round up to 1 in Float16.
+    points = QuasiMonteCarlo.sample(2048, 2, SobolSample(), Float16)
+    @test eltype(points) == Float16
+    @test all(<(1), points)
+    @test all(>=(0), points)
+    # Only points that round to 1 change: they become the largest value below 1.
+    @test points == min.(Float16.(QuasiMonteCarlo.sample(2048, 2, SobolSample())), prevfloat(one(Float16)))
+
+    # Sobol' points within 2^-25 of 1 round up to 1 in Float32.
+    points = QuasiMonteCarlo.sample(2^24, 1, SobolSample(), Float32)
+    @test eltype(points) == Float32
+    @test all(<(1), points)
+    @test all(>=(0), points)
+    @test points[1, 5_592_406] == prevfloat(1.0f0)
+    for pad in (1, 5, 10)
+        points = QuasiMonteCarlo.sample(2048, 2, SobolSample(R = OwenScramble(base = 2, pad = pad, rng = Xoshiro(9))), Float16)
+        @test all(x -> 0 <= x < 1, points)
+    end
+end
+
 @testset "radical-inverse samplers count index digits exactly" begin
     # One point has one index digit, so it is the center of the unit interval.
     @test QuasiMonteCarlo.sample(1, 1, VanDerCorputSample(base = 3)) == [0.5]
@@ -476,6 +506,14 @@ end
     end
 end
 
+@testset "Float32 Halton rounding" begin
+    n = 4096
+    points = QuasiMonteCarlo.sample(n, zeros(Float32, 4), ones(Float32, 4), HaltonSample())
+    # In base 7, index 7^3 has radical inverse (1/7)^4 before adding the offset.
+    r = 1.0f0 / 7
+    @test points[4, 7^3 + 1] === ((r * r) * r) * r + 1.0f0 / (2n)
+end
+
 @testset "LatticeRuleSample" begin
     #LatticeRuleSample()
     s = QuasiMonteCarlo.sample(n, lb, ub, LatticeRuleSample())
@@ -504,7 +542,8 @@ end
     # 37 points are the `LatticeRules.getpoint` points moved up by half a cell of width 1 / 64, the next power of 2.
     # Dimension 3 reads the 250-dimension table, and dimensions 251 and 3600 read the 3600-dimension table.
     for d in (3, 251, 3600)
-        lattice = QuasiMonteCarlo._lattice_rule(d)
+        generator, max_points = QuasiMonteCarlo._lattice_generator(d)
+        lattice = QuasiMonteCarlo.LatticeRules.LatticeRule32(generator, d, max_points)
         public_points = reduce(hcat, QuasiMonteCarlo.LatticeRules.getpoint.(Ref(lattice), 0:36))
         @test QuasiMonteCarlo.sample(37, d, LatticeRuleSample()) == public_points .+ 1 / 128
     end
