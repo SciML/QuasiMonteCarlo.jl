@@ -133,3 +133,25 @@ function sample(n::Integer, d::Integer, S::LatticeRuleSample, T = Float64)
     words = bitreverse.(UInt32.(0:(n - 1)))' .* view(generator, 1:d)
     return randomize(cell_center.(T, words .>> unused, cells), S.R)
 end
+
+"""
+    _lattice_generator(d::Integer) -> (generator::Vector{UInt32}, max_points::Int64)
+
+Return the exported LatticeRules.jl generating vector for `d` dimensions and the number of points it supports.
+`LatticeRuleSample` reads its first `d` entries.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo._lattice_generator(3)[2]
+1048576
+```
+"""
+function _lattice_generator(d::Integer)
+    d > 0 || throw(ArgumentError("number of dimensions d must be larger than 0"))
+    d ≤ 250 && return LatticeRules.CKN_250_20, Int64(2)^20
+    d ≤ length(LatticeRules.K_3600_32) || throw(ArgumentError("LatticeRuleSample supports at most $(length(LatticeRules.K_3600_32)) dimensions, but $d were requested"))
+    return LatticeRules.K_3600_32, Int64(typemax(UInt32)) + one(Int64)
+end
