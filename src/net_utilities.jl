@@ -278,23 +278,3 @@ exact_cell_center(index::Integer, cells::Integer) = (2widen(index) + 1) // (2wid
 function bits2unif(bits::AbstractVector{<:Integer}, b::Integer)
     return bits2unif(Float64, bits::AbstractVector{<:Integer}, b::Integer)
 end
-
-#? This seems faster than @evalpoly(b, $bit...)
-#?  bi = rand(0:2,32);
-#? @btime @evalpoly(3, $bi...)
-#?   500.515 ns (1 allocation: 272 bytes)
-#? @btime QuasiMonteCarlo.bits2int($bi, 3)
-#?   13.113 ns (0 allocations: 0 bytes)
-"""
-    bits2int(bit::AbstractMatrix{<:Integer}, b::Integer)
-
-Convert a vector of pad "bits" in base b into an integer.
-"""
-function bits2int(bit::AbstractVector, b::I) where {I <: Integer}
-    m = length(bit)
-    y = zero(I)
-    for k in m:-1:1
-        y = y * b + bit[k]
-    end
-    return y
-end
