@@ -24,15 +24,10 @@ Base.@kwdef @concrete struct SobolSample <: DeterministicSamplingAlgorithm
 end
 
 function sample(n::Integer, d::Integer, S::SobolSample, T = Float64)
-    if n < 0
-        throw(ArgumentError("number of samples must be non-negative"))
-    end
+    _check_sequence(n)
     check_scramble(S, d, S.R)
 
     seq = Matrix{T}(undef, d, n)
-    if n == 0
-        return seq
-    end
 
     # Use function barrier since `Sobol.SobolSeq(d)` can't be inferred
     return _sample!(seq, Sobol.SobolSeq(d), S.R)
@@ -43,6 +38,12 @@ function _sample!(seq::AbstractMatrix, s::Sobol.SobolSeq, R::RandomizationMethod
     skip(s, n)
     for x in eachcol(seq)
         Sobol.next!(s, x)
+    end
+    # Points just below 1 round up to 1 in a type narrower than the 32 bits of Sobol.jl's points.
+    T = eltype(seq)
+    if T === Float16 || T === Float32
+        below_one = prevfloat(one(T))
+        map!(y -> min(y, below_one), seq, seq)
     end
     return randomize(seq, R)
 end
