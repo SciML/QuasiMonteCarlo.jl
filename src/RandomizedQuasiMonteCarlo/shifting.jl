@@ -52,10 +52,7 @@ function shift!(
         U::AbstractVector{T}
     ) where {T <: Real}
     rand!(rng, U)
-    for i in axes(points, 2)
-        points[:, i] += U
-    end
-    return points[:] = frac.(points)
+    return points .= frac.(points .+ U)
 end
 
 frac(y) = y - floor(y)
