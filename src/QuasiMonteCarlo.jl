@@ -288,7 +288,6 @@ include("Sobol.jl")
 include("LatinHypercube.jl")
 include("RandomizedHalton.jl")
 include("Lattices.jl")
-include("Section.jl")
 
 """
     NoRand() <: RandomizationMethod
