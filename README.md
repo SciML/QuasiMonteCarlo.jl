@@ -4,7 +4,7 @@
 [![Global Docs](https://img.shields.io/badge/docs-SciML-blue.svg)](https://docs.sciml.ai/QuasiMonteCarlo/stable/)
 
 [![codecov](https://codecov.io/gh/SciML/QuasiMonteCarlo.jl/branch/master/graph/badge.svg)](https://codecov.io/gh/SciML/QuasiMonteCarlo.jl)
-[![Build Status](https://github.com/SciML/QuasiMonteCarlo.jl/workflows/CI/badge.svg)](https://github.com/SciML/QuasiMonteCarlo.jl/actions?query=workflow%3ACI)
+[![Build Status](https://github.com/SciML/QuasiMonteCarlo.jl/actions/workflows/Tests.yml/badge.svg)](https://github.com/SciML/QuasiMonteCarlo.jl/actions/workflows/Tests.yml)
 
 [![ColPrac: Contributor's Guide on Collaborative Practices for Community Packages](https://img.shields.io/badge/ColPrac-Contributor%27s%20Guide-blueviolet)](https://github.com/SciML/ColPrac)
 [![SciML Code Style](https://img.shields.io/static/v1?label=code%20style&message=SciML&color=9558b2&labelColor=389826)](https://github.com/SciML/SciMLStyle)
@@ -28,7 +28,7 @@ ub = [1.0, 20.0]
 n = 5
 d = 2
 
-s = QuasiMonteCarlo.sample(n, lb, ub, GridSample())
+s = QuasiMonteCarlo.sample(9, lb, ub, GridSample()) # a grid holds m^d points
 s = QuasiMonteCarlo.sample(n, lb, ub, Uniform())
 s = QuasiMonteCarlo.sample(n, lb, ub, SobolSample())
 s = QuasiMonteCarlo.sample(n, lb, ub, LatinHypercubeSample())
@@ -82,7 +82,7 @@ Sampling methods `SamplingAlgorithm` are divided into two subtypes
 
   - `DeterministicSamplingAlgorithm`
     
-      + `GridSample` for samples on a regular grid.
+      + `GridSample` for the centers of a tensor grid of `m^d` cells.
       + `SobolSample` for the Sobol sequence.
       + `FaureSample` for the Faure sequence.
       + `LatticeRuleSample` for a randomly-shifted rank-1 lattice rule.
@@ -95,8 +95,6 @@ Sampling methods `SamplingAlgorithm` are divided into two subtypes
       + `UniformSample` for uniformly distributed random numbers.
       + `LatinHypercubeSample` for a Latin Hypercube.
       + Additionally, any `Distribution` can be used, and it will be sampled from.
-    
-    <!-- - `SectionSample(x0, sampler)` where `sampler` is any sampler above and `x0` is a vector of either `NaN` for a free dimension or some scalar for a constrained dimension. Not currently supported. -->
 
 ## Adding a new sampling method
 

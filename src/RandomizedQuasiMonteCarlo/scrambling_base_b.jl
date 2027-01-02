@@ -245,8 +245,9 @@ node_shift(node::UInt64, base::Integer) = (widemul(node, UInt64(base)) >> 64) % 
 """
     DigitBase(base::Integer)
 
-Base of a digit scramble, with its primality computed once for all digits.
+Base of a digit scramble. `prime` is true when the base is known to be prime.
 A prime base makes every multiplier in `1:(base - 1)` a bijection, so `node_multiplier` needs no factor check.
+Bases above `typemax(Int64)` conservatively retain the factor check.
 
 # Examples
 
@@ -260,7 +261,7 @@ struct DigitBase
     prime::Bool
     function DigitBase(base::Integer)
         radix = UInt64(base)
-        return new(radix, isprime(radix))
+        return new(radix, radix <= typemax(Int64) && isprime(radix))
     end
 end
 
@@ -409,23 +410,29 @@ end
     return word_midpoint(T, scramble_word(word, root, pad), pad)
 end
 
+"""Determine whether equally sized matrices occupy disjoint contiguous storage."""
+disjoint_storage(::AbstractMatrix, ::AbstractMatrix) = false
+function disjoint_storage(a::Matrix, b::Matrix)
+    first_a, first_b = UInt(pointer(a)), UInt(pointer(b))
+    return max(first_a, first_b) - min(first_a, first_b) >= sizeof(a)
+end
+
 """
-    randomize_words!(random_points, points, R::ScrambleMethod, ::Type{U}, scramble_word)
+    randomize_words!(random_points, points, R::ScrambleMethod, pad, ::Type{U}, scramble_word)
 
 Scramble the base-2 points of `points`, one coordinate per column, as left-aligned words of type `U`.
-`scramble_word(word, root, R.pad)` scrambles one word under the coordinate's `root_node`.
+`scramble_word(word, root, pad)` scrambles one word under the coordinate's `root_node`.
 `points` must lie in `[0, 1)`.
 """
 function randomize_words!(
-        random_points::AbstractMatrix{T}, points::AbstractMatrix{T}, R::ScrambleMethod,
+        random_points::AbstractMatrix{T}, points::AbstractMatrix{T}, R::ScrambleMethod, pad::Int,
         ::Type{U}, scramble_word::F
     ) where {T <: MachineFloat, U <: Unsigned, F}
     @assert size(points) == size(random_points)
     seed = rand(R.rng, UInt64)
-    pad = Int(R.pad)
     scale = ldexp(one(promote_type(T, Float32)), pad)
     # The two matrices may overlap.
-    source_points = copy(points)
+    source_points = disjoint_storage(points, random_points) ? points : copy(points)
     for (dimension, (column, random_column)) in enumerate(zip(eachcol(source_points), eachcol(random_points)))
         root = root_node(seed, dimension)
         @inbounds @simd for point in eachindex(column, random_column)
@@ -436,21 +443,20 @@ function randomize_words!(
 end
 
 """
-    scramble_columns(points, R::ScrambleMethod, ::Type{U}, scramble_word)
+    scramble_columns(points, R::ScrambleMethod, pad, ::Type{U}, scramble_word)
 
 `randomize_words!` for a `d × n` matrix, one point per column, so that `randomize` does not transpose.
 A destination that is not strided goes through the transposed interface instead.
 Writing a sparse matrix one point at a time moves the column pointers of every later point.
 """
 function scramble_columns(
-        points::AbstractMatrix{T}, R::ScrambleMethod, ::Type{U}, scramble_word::F
+        points::AbstractMatrix{T}, R::ScrambleMethod, pad::Int, ::Type{U}, scramble_word::F
     ) where {T <: MachineFloat, U <: Unsigned, F}
     random_points = similar(points, axes(points))
     random_points isa StridedMatrix || return invoke(randomize_scramble, Tuple{Any, ScrambleMethod}, points, R)
     Base.require_one_based_indexing(random_points, points)
     seed = rand(R.rng, UInt64)
     isempty(points) && return random_points
-    pad = Int(R.pad)
     scale = ldexp(one(promote_type(T, Float32)), pad)
     roots = [root_node(seed, dimension) for dimension in axes(points, 1)]
     for point in axes(points, 2)
@@ -466,30 +472,39 @@ in_unit_interval(point::Real) = 0 <= point < 1
 
 """Whether `OwenScramble` `R` can scramble `points` as packed words."""
 function packs(points::AbstractMatrix{<:MachineFloat}, R::OwenScramble)
-    return R.base isa MachineInteger && R.base == 2 && 0 <= R.pad <= 64 && all(in_unit_interval, points)
+    return R.base isa MachineInteger && R.base == 2 && R.pad >= 0 && all(in_unit_interval, points)
 end
 
 function randomize_scramble(points::AbstractMatrix{T}, R::OwenScramble) where {T <: MachineFloat}
     if Base.has_offset_axes(points) || !packs(points, R)
         return invoke(randomize_scramble, Tuple{Any, ScrambleMethod}, points, R)
     end
-    return scramble_columns(points, R, UInt64, nested_word)
+    return scramble_columns(points, R, owen_digits(T, R), UInt64, nested_word)
 end
+
+"""Number of leading Owen digits that can affect a floating-point result."""
+owen_digits(::Type{T}, R::OwenScramble) where {T <: MachineFloat} = Int(min(R.pad, precision(T)))
 
 """
     randomize!(random_points, points, R::OwenScramble)
 
-Pack IEEE float points for fixed-width base-2 scrambles with up to 64 digits.
+Pack IEEE float points for base-2 scrambles, processing the leading digits up to the precision of the point type.
 Use the generic digit conversion for other inputs.
 """
 function randomize!(
         random_points::AbstractMatrix{T},
         points::AbstractMatrix{T}, R::OwenScramble
     ) where {T <: MachineFloat}
-    if !packs(points, R)
-        return invoke(randomize!, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, ScrambleMethod}, random_points, points, R)
+    if R.base == 2 && R.pad >= 0
+        @assert size(points) == size(random_points)
+        for point in points
+            in_unit_interval(point) || throw(DomainError(point, "a point must lie in [0, 1)"))
+        end
+        if R.base isa MachineInteger
+            return randomize_words!(random_points, points, R, owen_digits(T, R), UInt64, nested_word)
+        end
     end
-    return randomize_words!(random_points, points, R, UInt64, nested_word)
+    return invoke(randomize!, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, ScrambleMethod}, random_points, points, R)
 end
 
 """
@@ -587,7 +602,7 @@ function randomize!(
     ) where {T <: Real}
     check_laine_karras_points(points)
     if T <: MachineFloat && R.base isa MachineInteger
-        return randomize_words!(random_points, points, R, UInt32, laine_karras_word)
+        return randomize_words!(random_points, points, R, Int(R.pad), UInt32, laine_karras_word)
     end
     return invoke(randomize!, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, ScrambleMethod}, random_points, points, R)
 end
@@ -597,7 +612,7 @@ function randomize_scramble(points::AbstractMatrix{T}, R::LaineKarrasScramble) w
         return invoke(randomize_scramble, Tuple{Any, ScrambleMethod}, points, R)
     end
     check_laine_karras_points(points)
-    return scramble_columns(points, R, UInt32, laine_karras_word)
+    return scramble_columns(points, R, Int(R.pad), UInt32, laine_karras_word)
 end
 
 function randomize_bits!(
