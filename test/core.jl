@@ -105,31 +105,6 @@ for (sampler, d) in Iterators.product([Cauchy(), Normal(0, 4)], 1:3)
     @test size(s) == (d, n)
 end
 
-@testset "1D" begin
-    # @testset "SectionSample" begin
-    #     constrained_val = 1.0
-    #     point_constructor = SectionSample([NaN64], RandomSample())
-    #     s = QuasiMonteCarlo.sample(n, lb, ub, point_constructor)
-    #     @test s isa Vector{Float64}
-    #     @test length(s) == n
-    #     @test all(x -> lb ≤ x ≤ ub, s)
-    #     @test !all(==(constrained_val), s)
-    #     @test QuasiMonteCarlo.free_dimensions(point_constructor) == [1]
-    #     @test QuasiMonteCarlo.fixed_dimensions(point_constructor) == Int[]
-
-    #     point_constructor = SectionSample([constrained_val], RandomSample())
-    #     s = QuasiMonteCarlo.sample(n, lb, ub, point_constructor)
-    #     @test s isa Vector{Float64} && length(s) == n && all(x -> lb ≤ x ≤ ub, s)
-    #     @test all(==(constrained_val), s)
-    #     @test QuasiMonteCarlo.free_dimensions(point_constructor) == Int[]
-    #     @test QuasiMonteCarlo.fixed_dimensions(point_constructor) == [1]
-
-    #     #n = 0
-    #     @test_throws QuasiMonteCarlo.ZeroSamplesError QuasiMonteCarlo.sample(0, lb, ub,
-    #                                                                          point_constructor)
-    # end
-end
-
 #ND
 @testset "GridSample" begin
     # A full grid holds each cell center once, with the first axis changing fastest.
@@ -330,6 +305,36 @@ end
     for i in eachindex(μ)
         @test μ[i] ≈ 0.5 atol = 2 / n
         @test variance[i] ≈ 1 / 12 rtol = 2 / n
+    end
+end
+
+struct SobolStorageFloat <: AbstractFloat
+    value::Float64
+end
+Base.convert(::Type{SobolStorageFloat}, x::Float64) = SobolStorageFloat(x)
+Base.one(::Type{SobolStorageFloat}) = SobolStorageFloat(1.0)
+
+@testset "Sobol' points in a narrow float type stay below 1" begin
+    points = QuasiMonteCarlo.sample(4, 1, SobolSample(), SobolStorageFloat)
+    @test eltype(points) == SobolStorageFloat
+    @test [x.value for x in vec(points)] == [0.375, 0.875, 0.625, 0.125]
+    # Sobol' points within 2^-12 of 1 round up to 1 in Float16.
+    points = QuasiMonteCarlo.sample(2048, 2, SobolSample(), Float16)
+    @test eltype(points) == Float16
+    @test all(<(1), points)
+    @test all(>=(0), points)
+    # Only points that round to 1 change: they become the largest value below 1.
+    @test points == min.(Float16.(QuasiMonteCarlo.sample(2048, 2, SobolSample())), prevfloat(one(Float16)))
+
+    # Sobol' points within 2^-25 of 1 round up to 1 in Float32.
+    points = QuasiMonteCarlo.sample(2^24, 1, SobolSample(), Float32)
+    @test eltype(points) == Float32
+    @test all(<(1), points)
+    @test all(>=(0), points)
+    @test points[1, 5_592_406] == prevfloat(1.0f0)
+    for pad in (1, 5, 10)
+        points = QuasiMonteCarlo.sample(2048, 2, SobolSample(R = OwenScramble(base = 2, pad = pad, rng = Xoshiro(9))), Float16)
+        @test all(x -> 0 <= x < 1, points)
     end
 end
 
@@ -665,45 +670,6 @@ end
     differences = eachcol(mod.(diff(s; dims = 2), 1))
     @test all(x -> x ≈ first(differences), differences)
 end
-
-# @testset "Section Sample" begin
-#     lb = [0.0, 0.0]
-#     ub = [1.0, 1.0]
-#     n = 5
-#     d = 2
-#     constrained_val = 1.0
-#     point_constructor = SectionSample([NaN64, constrained_val], RandomSample())
-#     s = QuasiMonteCarlo.sample(n, lb, ub, point_constructor)
-#     @test all(s[2, :] .== constrained_val)
-#     @test isa(s, Matrix{Float64})
-#     @test size(s) == (d, n)
-#     @test all(lb[1] .≤ s[1, :] .≤ ub[1])
-#     @test QuasiMonteCarlo.fixed_dimensions(point_constructor) == [2]
-#     @test QuasiMonteCarlo.free_dimensions(point_constructor) == [1]
-
-#     constrained_val = 2.0
-#     d = 3
-#     point_constructor = SectionSample([NaN64, constrained_val, NaN64], SobolSample())
-#     @test QuasiMonteCarlo.free_dimensions(point_constructor) == [1, 3]
-#     @test QuasiMonteCarlo.fixed_dimensions(point_constructor) == [2]
-#     lb = [-1.0, constrained_val, -1.0]
-#     ub = [6.0, constrained_val, 6.0]
-#     s = QuasiMonteCarlo.sample(n, lb, ub, point_constructor)
-
-#     @test all(lb[1] .≤ s[1, :] .≤ ub[1])
-#     @test all(lb[3] .≤ s[3, :] .≤ ub[3])
-#     @test all(s[2, :] .== constrained_val)
-#     @test isa(s, Matrix{Float64})
-#     @test size(s) == (d, n)
-
-#     #n = 0
-#     @test_throws QuasiMonteCarlo.ZeroSamplesError QuasiMonteCarlo.sample(0, lb, ub,
-#                                                                          SectionSample([
-#                                                                                            NaN64,
-#                                                                                            constrained_val,
-#                                                                                        ],
-#                                                                                        RandomSample()))
-# end
 
 @testset "generate_design_matrices" begin
     d = 4
