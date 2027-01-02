@@ -391,6 +391,7 @@ export SamplingAlgorithm,
     Shift,
     ScrambleMethod,
     OwenScramble,
+    LaineKarrasScramble,
     MatousekScramble,
     DigitalShift,
     DesignMatrix
