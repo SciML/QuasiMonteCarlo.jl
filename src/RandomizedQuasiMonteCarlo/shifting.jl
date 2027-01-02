@@ -27,6 +27,9 @@ Base.@kwdef @concrete struct Shift <: RandomizationMethod
     rng::AbstractRNG = Random.TaskLocalRNG()
 end
 
+# One shift vector of length `d` per call, whatever the number of points.
+pointwise_randomization(::Shift) = true
+
 function randomize(x, R::Shift)
     y = copy(x)
     shift!(R.rng, y)
