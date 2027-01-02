@@ -15,7 +15,7 @@ using Sobol: Sobol
 using LatticeRules: LatticeRules
 using Primes: isprime, nextprime, nextprimes
 using LinearAlgebra: Diagonal, LowerTriangular, UpperTriangular
-using Random: Random, AbstractRNG, rand!, shuffle
+using Random: Random, AbstractRNG, rand!, randperm, shuffle
 using ConcreteStructs: @concrete
 using Accessors: @set
 using SciMLPublic: @public
@@ -307,6 +307,7 @@ include("Kronecker.jl")
 include("Halton.jl")
 include("Sobol.jl")
 include("LatinHypercube.jl")
+include("LatinSupercube.jl")
 include("RandomizedHalton.jl")
 include("Lattices.jl")
 
@@ -377,6 +378,7 @@ export SamplingAlgorithm,
     GridSample,
     SobolSample,
     LatinHypercubeSample,
+    LatinSupercubeSample,
     RandomizedHaltonSample,
     LatticeRuleSample,
     RandomSample,
