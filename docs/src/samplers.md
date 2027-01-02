@@ -56,6 +56,8 @@ true
 The index convention and the supported randomizations are in the docstring of [`sample`](@ref).
 
 ```@docs
+DigitalNetSample
+read_digital_net
 VanDerCorputSample
 FaureSample
 LatticeRuleSample

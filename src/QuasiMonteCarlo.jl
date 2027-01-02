@@ -367,6 +367,7 @@ randomize(x, S::NoRand) = x
 
 include("RandomizedQuasiMonteCarlo/shifting.jl")
 include("RandomizedQuasiMonteCarlo/scrambling_base_b.jl")
+include("DigitalNet.jl")
 include("RandomizedQuasiMonteCarlo/iterators.jl")
 
 include("precompile.jl")
@@ -376,6 +377,9 @@ export SamplingAlgorithm,
     generate_design_matrices,
     GridSample,
     SobolSample,
+    DigitalNetSample,
+    FixedDigitShift,
+    read_digital_net,
     LatinHypercubeSample,
     RandomizedHaltonSample,
     LatticeRuleSample,
